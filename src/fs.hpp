@@ -3,6 +3,9 @@
 #include "filesystem_error.hpp"
 #include "filesystem_types.hpp"
 
+#ifdef _WIN32
+#include <functional>
+#endif
 #include <optional>
 #include <vector>
 
@@ -94,6 +97,24 @@ namespace thin_io {
 [[nodiscard]] filesystem_result<void> rename_entry(const char* source, const char* destination, existing_destination ifDestinationExists) noexcept;
 #ifdef _WIN32
 [[nodiscard]] filesystem_result<void> rename_entry(const wchar_t* source, const wchar_t* destination, existing_destination ifDestinationExists) noexcept;
+#endif
+
+#ifdef _WIN32
+enum class copy_caching : uint8_t {
+	cached,
+	uncached
+};
+
+// CopyFileEx: copies a file, or the target of a link, to a new file with its attributes and alternate data streams.
+// Fails when destination exists. An encrypted source may become an unencrypted destination.
+// onProgress receives how much of the contents is copied: first 0, then more after each portion, and again during the
+// alternate data streams. Returning false cancels: destination is removed, and the call fails with
+// ERROR_REQUEST_ABORTED. An exception leaving onProgress cancels as well and is rethrown.
+// onProgress runs on the calling thread and may block: CopyFileEx does not document either.
+[[nodiscard]] filesystem_result<void> copy_file(const char* source, const char* destination, copy_caching caching,
+	const std::function<bool (uint64_t bytesCopied)>& onProgress);
+[[nodiscard]] filesystem_result<void> copy_file(const wchar_t* source, const wchar_t* destination, copy_caching caching,
+	const std::function<bool (uint64_t bytesCopied)>& onProgress);
 #endif
 
 // Removes the entry itself: a file, an empty directory, or a link of any kind, never the link's target.

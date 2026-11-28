@@ -168,6 +168,18 @@ std::optional<bool> file_impl::is_regular_file() const noexcept
 	return {};
 }
 
+bool file_impl::enable_caching() noexcept
+{
+#ifdef __linux__
+	const int flags = ::fcntl(_fd, F_GETFL);
+	return flags != -1 && ::fcntl(_fd, F_SETFL, flags & ~O_DIRECT) != -1;
+#elif defined(__APPLE__)
+	return ::fcntl(_fd, F_NOCACHE, 0) != -1 && ::fcntl(_fd, F_RDAHEAD, 1) != -1;
+#else
+	return true;
+#endif
+}
+
 std::optional<entry_times> file_impl::times() const noexcept
 {
 	struct stat64 info;

@@ -216,6 +216,11 @@ public:
 	[[nodiscard]] inline std::optional<bool> is_regular_file() const noexcept {
 		return _impl.is_regular_file();
 	}
+
+	// Switches a file opened with NoOsCaching to cached I/O. No effect on any other.
+	[[nodiscard]] inline bool enable_caching() noexcept {
+		return _impl.enable_caching();
+	}
 #endif
 
 	// Returns true when the current position is at or past the logical end of file. Returns false if either value cannot

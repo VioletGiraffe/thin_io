@@ -7,6 +7,10 @@
 #include <stdint.h>
 #include <time.h>
 
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
 using namespace thin_io;
 
 #ifdef _WIN32
@@ -380,6 +384,172 @@ TEST_CASE("set_times ignores a creation time the platform cannot write", "[fs]")
 
 	test_volume::checkStoredTimes(readTimes(testFilePath), allTestTimes());
 
+	REQUIRE(file::delete_file(testFilePath));
+}
+#endif
+
+#ifdef _WIN32
+static constexpr char copySourcePath[] = "copy-file-source.bin";
+static constexpr char copyDestinationPath[] = "copy-file-destination.bin";
+
+static void removeCopyFiles()
+{
+	for (const char* path : { copySourcePath, copyDestinationPath })
+	{
+		(void)set_permissions(path, {}, link_behavior::do_not_follow);
+		file::delete_file(path);
+	}
+}
+
+static std::string patternedText(const size_t size)
+{
+	std::string text(size, '\0');
+	for (size_t i = 0; i < size; ++i)
+		text[i] = static_cast<char>(i * 37 + i / 251);
+	return text;
+}
+
+static void writeWholeFile(const char* path, const std::string& contents)
+{
+	file f;
+	REQUIRE(f.open(path, file::access_mode::Write));
+	REQUIRE(f.write(contents.data(), contents.size()) == contents.size());
+	REQUIRE(f.close());
+}
+
+static std::string readWholeFile(const char* path)
+{
+	file f;
+	REQUIRE(f.open(path, file::access_mode::Read));
+	const auto size = f.size();
+	REQUIRE(size);
+	std::string contents(static_cast<size_t>(*size), '\0');
+	REQUIRE(f.read(contents.data(), contents.size()) == contents.size());
+	REQUIRE(f.close());
+	return contents;
+}
+
+TEST_CASE("copy_file copies the contents, the attributes and the alternate streams, reporting the progress", "[fs][copy]")
+{
+	removeCopyFiles();
+	const copy_caching caching = GENERATE(copy_caching::cached, copy_caching::uncached);
+	const size_t size = GENERATE(size_t{ 0 }, size_t{ 1 }, size_t{ 4097 }, (size_t{ 3 } << 20) + 1000);
+	CAPTURE(size);
+
+	const std::string contents = patternedText(size);
+	writeWholeFile(copySourcePath, contents);
+	REQUIRE(set_permissions(copySourcePath, { .read_only = true, .hidden = true, .system = false }, link_behavior::do_not_follow));
+
+	uint64_t previous = 0;
+	bool first = true, increasing = true;
+	REQUIRE(copy_file(copySourcePath, copyDestinationPath, caching, [&](const uint64_t bytesCopied) {
+		increasing &= first ? bytesCopied == 0 : bytesCopied >= previous;
+		first = false;
+		previous = bytesCopied;
+		return true;
+	}));
+	CHECK(increasing);
+	CHECK(previous == size);
+	CHECK(readWholeFile(copyDestinationPath) == contents);
+	const auto status = get_entry_status(copyDestinationPath, link_behavior::do_not_follow);
+	REQUIRE(status);
+	REQUIRE(status->permissions);
+	CHECK(status->permissions->read_only);
+	CHECK(status->permissions->hidden);
+
+	removeCopyFiles();
+}
+
+TEST_CASE("copy_file copies alternate data streams where the filesystem has them", "[fs][copy]")
+{
+	removeCopyFiles();
+	writeWholeFile(copySourcePath, "contents");
+	static constexpr char streamPath[] = "copy-file-source.bin:extra";
+	const HANDLE stream = ::CreateFileA(streamPath, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (stream == INVALID_HANDLE_VALUE)
+	{
+		WARN("The test filesystem has no alternate data streams");
+		removeCopyFiles();
+		return;
+	}
+	DWORD written = 0;
+	REQUIRE(::WriteFile(stream, "stream", 6, &written, nullptr) != 0);
+	REQUIRE(::CloseHandle(stream) != 0);
+
+	uint64_t reported = 0;
+	REQUIRE(copy_file(copySourcePath, copyDestinationPath, copy_caching::uncached, [&](const uint64_t bytesCopied) {
+		reported = bytesCopied;
+		return true;
+	}));
+	CHECK(reported == 8); // The stream's bytes are not counted
+	CHECK(readWholeFile("copy-file-destination.bin:extra") == "stream");
+
+	removeCopyFiles();
+}
+
+TEST_CASE("copy_file fails on an existing destination, and removes the destination of a cancelled copy", "[fs][copy]")
+{
+	removeCopyFiles();
+	writeWholeFile(copySourcePath, patternedText(size_t{ 5 } << 20));
+
+	SECTION("existing destination")
+	{
+		writeWholeFile(copyDestinationPath, "old");
+		const auto copied = copy_file(copySourcePath, copyDestinationPath, copy_caching::uncached, [](uint64_t) { return true; });
+		REQUIRE_FALSE(copied);
+		CHECK(copied.error().native_code == ERROR_FILE_EXISTS);
+		CHECK(readWholeFile(copyDestinationPath) == "old");
+	}
+
+	SECTION("missing source")
+	{
+		REQUIRE(file::delete_file(copySourcePath));
+		const auto copied = copy_file(copySourcePath, copyDestinationPath, copy_caching::uncached, [](uint64_t) { return true; });
+		REQUIRE_FALSE(copied);
+		CHECK(copied.error().native_code == ERROR_FILE_NOT_FOUND);
+	}
+
+	SECTION("cancelled before any contents, or after some")
+	{
+		const uint64_t cancelFrom = GENERATE(uint64_t{ 0 }, uint64_t{ 1 });
+		const auto copied = copy_file(copySourcePath, copyDestinationPath, copy_caching::uncached,
+			[&](const uint64_t bytesCopied) { return bytesCopied < cancelFrom; });
+		REQUIRE_FALSE(copied);
+		CHECK(copied.error().native_code == ERROR_REQUEST_ABORTED);
+		CHECK_FALSE(get_entry_status(copyDestinationPath, link_behavior::do_not_follow));
+	}
+
+	SECTION("an exception")
+	{
+		CHECK_THROWS_AS(copy_file(copySourcePath, copyDestinationPath, copy_caching::uncached,
+			[](uint64_t) -> bool { throw std::runtime_error{ "from onProgress" }; }), std::runtime_error);
+		CHECK_FALSE(get_entry_status(copyDestinationPath, link_behavior::do_not_follow));
+	}
+
+	removeCopyFiles();
+}
+#else
+TEST_CASE("enable_caching lets unaligned I/O through on a file opened uncached", "[fs]")
+{
+	static constexpr char testFilePath[] = "enable-caching.file";
+	file::delete_file(testFilePath);
+	file f;
+	REQUIRE(f.open(testFilePath, file::access_mode::Write));
+	REQUIRE(f.write("0123456789", 10) == 10);
+	REQUIRE(f.close());
+
+	if (!f.open(testFilePath, file::access_mode::Read, file::sys_cache_mode::NoOsCaching))
+	{
+		REQUIRE(file::delete_file(testFilePath));
+		WARN("The test filesystem does not support unbuffered I/O; enable_caching assertions skipped");
+		return;
+	}
+
+	REQUIRE(f.enable_caching());
+	char buffer[4]{};
+	REQUIRE(f.pread(buffer + 1, 3, 5) == 3); // Address, size and position are all unaligned
+	CHECK(std::string_view{ buffer + 1, 3 } == "567");
+	REQUIRE(f.close());
 	REQUIRE(file::delete_file(testFilePath));
 }
 #endif

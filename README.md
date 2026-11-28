@@ -140,6 +140,8 @@ and hard-link count.
 `replace` atomically replaces a file or a link. Where a platform or filesystem has no exclusive rename, `fail` reports
 that as an error and leaves the fallback to the caller.
 
+`copy_file()` is Windows-only: `CopyFileEx` to a new file, cached or uncached, with a progress callback that can cancel it.
+
 `remove_entry()` removes whatever the path names: a file, an empty directory, or a link of any kind. A link's
 target is never removed. On Windows it uses POSIX delete semantics where the filesystem supports them, so the name
 disappears at once even while another process holds the entry open.

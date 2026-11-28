@@ -12,6 +12,9 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <exception>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -469,6 +472,54 @@ template <class Character>
 	return {};
 }
 
+struct CopyProgress {
+	const std::function<bool (uint64_t)>& onProgress;
+	uint64_t contentsCopied = 0;
+	std::exception_ptr exception;
+};
+
+DWORD CALLBACK copyProgressRoutine(LARGE_INTEGER /*totalSize*/, LARGE_INTEGER /*totalCopied*/, LARGE_INTEGER /*streamSize*/,
+	const LARGE_INTEGER streamCopied, const DWORD streamNumber, DWORD /*reason*/, HANDLE /*source*/, HANDLE /*destination*/, void* const data)
+{
+	auto& progress = *static_cast<CopyProgress*>(data);
+	if (streamNumber == 1) // The contents; the others are alternate data streams
+		progress.contentsCopied = static_cast<uint64_t>(streamCopied.QuadPart);
+
+	try
+	{
+		return progress.onProgress(progress.contentsCopied) ? PROGRESS_CONTINUE : PROGRESS_CANCEL;
+	}
+	catch (...) // Must not pass through CopyFileEx
+	{
+		progress.exception = std::current_exception();
+		return PROGRESS_CANCEL;
+	}
+}
+
+template <class Character>
+[[nodiscard]] filesystem_result<void> copyFile(const Character* source, const Character* destination, const copy_caching caching,
+	const std::function<bool (uint64_t bytesCopied)>& onProgress)
+{
+	// On the heap: 64 KB each, and onProgress needs stack of its own
+	const auto sourcePath = std::make_unique<windows_path_buffer>(source);
+	if (!*sourcePath) [[unlikely]]
+		return std::unexpected{filesystem_error{ .native_code = sourcePath->error_code() }};
+	const auto destinationPath = std::make_unique<windows_path_buffer>(destination);
+	if (!*destinationPath) [[unlikely]]
+		return std::unexpected{filesystem_error{ .native_code = destinationPath->error_code() }};
+
+	const DWORD flags = COPY_FILE_FAIL_IF_EXISTS | COPY_FILE_ALLOW_DECRYPTED_DESTINATION
+		| (caching == copy_caching::uncached ? COPY_FILE_NO_BUFFERING : 0);
+	CopyProgress progress{ .onProgress = onProgress };
+	filesystem_result<void> result;
+	if (::CopyFileExW(sourcePath->c_str(), destinationPath->c_str(), &copyProgressRoutine, &progress, nullptr, flags) == 0)
+		result = std::unexpected{capture_last_filesystem_error()};
+
+	if (progress.exception)
+		std::rethrow_exception(progress.exception);
+	return result;
+}
+
 template <class Character>
 [[nodiscard]] filesystem_result<void> removeEntry(const Character* path) noexcept
 {
@@ -907,6 +958,18 @@ filesystem_result<void> rename_entry(const char* source, const char* destination
 filesystem_result<void> rename_entry(const wchar_t* source, const wchar_t* destination, const existing_destination ifDestinationExists) noexcept
 {
 	return renameEntry(source, destination, ifDestinationExists);
+}
+
+filesystem_result<void> copy_file(const char* source, const char* destination, const copy_caching caching,
+	const std::function<bool (uint64_t bytesCopied)>& onProgress)
+{
+	return copyFile(source, destination, caching, onProgress);
+}
+
+filesystem_result<void> copy_file(const wchar_t* source, const wchar_t* destination, const copy_caching caching,
+	const std::function<bool (uint64_t bytesCopied)>& onProgress)
+{
+	return copyFile(source, destination, caching, onProgress);
 }
 
 filesystem_result<void> remove_entry(const char* path) noexcept
