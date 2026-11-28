@@ -78,7 +78,8 @@ HEADERS += \
 	src/file_interface.hpp \
 	src/filesystem_error.hpp \
 	src/filesystem_types.hpp \
-	src/fs.hpp
+	src/fs.hpp \
+	src/uncached_io.hpp
 
 SOURCES += \
 	src/buffered_reader.cpp \

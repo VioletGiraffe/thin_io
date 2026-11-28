@@ -3,6 +3,7 @@
 
 #include "file.hpp"
 #include "fs.hpp"
+#include "uncached_io.hpp"
 
 #include <memory.h>
 
@@ -755,6 +756,47 @@ TEST_CASE("NoOsCaching - aligned unbuffered round-trip", "[file]")
 	CHECK(::memcmp(writeBuffer, readBuffer, ioSize) == 0);
 	REQUIRE(f.close());
 	REQUIRE(file::delete_file(testFilePath));
+}
+
+TEST_CASE("NoOsCaching - reading a whole file of an unaligned size", "[file]")
+{
+	static constexpr const char testFilePath[] = "test.file";
+	file::delete_file(testFilePath);
+
+	static constexpr uint64_t fileSize = uncached_io_alignment + 1000;
+	const auto contents = make_uncached_io_buffer(static_cast<size_t>(fileSize));
+	for (uint64_t i = 0; i < fileSize; ++i)
+		contents[static_cast<size_t>(i)] = static_cast<std::byte>(i * 37);
+
+	file f;
+	REQUIRE(f.open(testFilePath, file::access_mode::Write));
+	REQUIRE(f.write(contents.get(), fileSize) == fileSize);
+	REQUIRE(f.close());
+
+	if (!f.open(testFilePath, file::access_mode::Read, file::sys_cache_mode::NoOsCaching))
+	{
+		REQUIRE(file::delete_file(testFilePath));
+		WARN("The test filesystem does not support unbuffered I/O; NoOsCaching assertions skipped");
+		return;
+	}
+
+	static constexpr uint64_t readSize = uncached_io_size(fileSize);
+	const auto readBuffer = make_uncached_io_buffer(static_cast<size_t>(readSize));
+	REQUIRE(f.pread(readBuffer.get(), readSize, 0) == fileSize);
+	CHECK(::memcmp(contents.get(), readBuffer.get(), static_cast<size_t>(fileSize)) == 0);
+	REQUIRE(f.close());
+	REQUIRE(file::delete_file(testFilePath));
+}
+
+TEST_CASE("uncached_io - transfer sizes and buffer alignment", "[file]")
+{
+	CHECK(uncached_io_size(0) == 0);
+	CHECK(uncached_io_size(1) == uncached_io_alignment);
+	CHECK(uncached_io_size(uncached_io_alignment) == uncached_io_alignment);
+	CHECK(uncached_io_size(uncached_io_alignment + 1) == 2 * uncached_io_alignment);
+
+	for (const size_t size : { size_t{ 1 }, size_t{ 4096 }, size_t{ 1 } << 20 })
+		CHECK(reinterpret_cast<uintptr_t>(make_uncached_io_buffer(size).get()) % uncached_io_alignment == 0);
 }
 
 // The sizes are unaligned so that the round-trip fails if the mode opens the file unbuffered

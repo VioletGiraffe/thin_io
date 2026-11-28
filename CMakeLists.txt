@@ -90,6 +90,7 @@ add_library(${TARGET_NAME} STATIC
 	src/filesystem_error.hpp
 	src/filesystem_types.hpp
 	src/fs.hpp
+	src/uncached_io.hpp
 	src/buffered_reader.cpp
 	src/directory_snapshot.cpp
 	src/filesystem_error.cpp
