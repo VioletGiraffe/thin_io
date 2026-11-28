@@ -55,7 +55,17 @@ static_assert(sizeof(file_impl) == sizeof(HANDLE) + sizeof(std::vector<int>)); /
 
 [[nodiscard]] static inline constexpr DWORD flags(file_constants::sys_cache_mode cacheMode)
 {
-	return cacheMode == file_constants::sys_cache_mode::CachingEnabled ? FILE_ATTRIBUTE_NORMAL : FILE_FLAG_NO_BUFFERING;
+	switch (cacheMode)
+	{
+	case file_constants::sys_cache_mode::CachingEnabled:
+		return FILE_ATTRIBUTE_NORMAL;
+	case file_constants::sys_cache_mode::NoOsCaching:
+		return FILE_FLAG_NO_BUFFERING;
+	case file_constants::sys_cache_mode::SequentialCaching:
+		return FILE_FLAG_SEQUENTIAL_SCAN;
+	}
+
+	return FILE_ATTRIBUTE_NORMAL;
 }
 
 // ReadFile / WriteFile take a 32-bit byte count; an oversized request is clamped and completes as a partial transfer,

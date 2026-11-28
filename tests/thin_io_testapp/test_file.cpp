@@ -757,6 +757,26 @@ TEST_CASE("NoOsCaching - aligned unbuffered round-trip", "[file]")
 	REQUIRE(file::delete_file(testFilePath));
 }
 
+// The sizes are unaligned so that the round-trip fails if the mode opens the file unbuffered
+TEST_CASE("SequentialCaching - unaligned cached round-trip", "[file]")
+{
+	static constexpr const char testFilePath[] = "test.file";
+	static constexpr const char testString[] = "The quick brown fox jumps over the lazy dog";
+	file::delete_file(testFilePath);
+
+	file f;
+	REQUIRE(f.open(testFilePath, file::access_mode::Write, file::sys_cache_mode::SequentialCaching));
+	REQUIRE(f.write(testString, sizeof(testString)) == sizeof(testString));
+	REQUIRE(f.close());
+
+	char readBuffer[sizeof(testString)]{};
+	REQUIRE(f.open(testFilePath, file::access_mode::Read, file::sys_cache_mode::SequentialCaching));
+	REQUIRE(f.read(readBuffer, sizeof(readBuffer)) == sizeof(testString));
+	CHECK(::memcmp(testString, readBuffer, sizeof(testString)) == 0);
+	REQUIRE(f.close());
+	REQUIRE(file::delete_file(testFilePath));
+}
+
 TEST_CASE("text_for_error produces a description", "[file]")
 {
 	CHECK(!file::text_for_error(2).empty()); // ERROR_FILE_NOT_FOUND and ENOENT both happen to be 2
