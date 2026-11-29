@@ -1,10 +1,15 @@
 #include "catch_thin_io.hpp"
+#include "test_reparse_win.hpp"
+#include "test_volume.hpp"
 
 #include "file.hpp"
+#include "fs.hpp"
+#include "uncached_io.hpp"
 #include "windows_path_win.hpp"
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <optional>
@@ -114,6 +119,30 @@ public:
 	std::wstring filePath;
 	std::vector<std::wstring> directories;
 };
+
+// path is a file's, or "file:stream"
+static void writeStream(const std::wstring& path, const std::string_view contents)
+{
+	file f;
+	REQUIRE(f.open(path.c_str(), file::access_mode::Write));
+	REQUIRE(f.write(contents.data(), contents.size()) == contents.size());
+	REQUIRE(f.close());
+}
+
+[[nodiscard]] static std::string readStream(const file& mainFile, const std::wstring& name,
+	const file::sys_cache_mode cacheMode = file::sys_cache_mode::CachingEnabled)
+{
+	file stream;
+	REQUIRE(stream.open_alternate_stream(mainFile, name, cacheMode));
+	const auto size = stream.size();
+	REQUIRE(size);
+
+	const uint64_t requestSize = uncached_io_size(*size);
+	const auto buffer = make_uncached_io_buffer(static_cast<size_t>(requestSize));
+	REQUIRE(stream.pread(buffer.get(), requestSize, 0) == *size);
+	REQUIRE(stream.close());
+	return std::string{ reinterpret_cast<const char*>(buffer.get()), static_cast<size_t>(*size) };
+}
 
 } // namespace
 
@@ -312,7 +341,157 @@ TEST_CASE("Windows file APIs support long paths independently of process policy"
 	std::array<char, sizeof(contents)> readContents{};
 	REQUIRE(opened.read(readContents.data(), readContents.size()) == readContents.size());
 	CHECK(readContents == std::to_array(contents));
+	if (opened.volume_has_alternate_streams() == true)
+	{
+		writeStream(fixture.filePath + L":extra", "stream");
+		CHECK(readStream(opened, L"extra") == "stream");
+	}
 	REQUIRE(opened.close());
 	REQUIRE(file::delete_file(utf8Path->c_str()));
 	fixture.filePath.clear();
+}
+
+TEST_CASE("Windows alternate_streams lists the streams without the contents", "[file][windows]")
+{
+	static constexpr wchar_t path[] = L"thin_io_streams.tmp";
+	file::delete_file(path);
+	writeStream(path, "contents");
+
+	file opened;
+	REQUIRE(opened.open(path, file::access_mode::Read));
+	const auto supported = opened.volume_has_alternate_streams();
+	REQUIRE(supported);
+	REQUIRE(supported == !test_volume::isFatFamily());
+
+	REQUIRE(opened.alternate_streams() == std::vector<alternate_stream>{});
+
+	if (*supported)
+	{
+		// Enough of them to outgrow the first buffer of the query
+		static constexpr size_t streamCount = 100;
+		std::vector<alternate_stream> expected;
+		for (size_t i = 0; i < streamCount; ++i)
+		{
+			const alternate_stream stream{ .name = L"a stream with a long enough name " + std::to_wstring(i), .size = i };
+			writeStream(std::wstring{ path } + L':' + stream.name, std::string(i, 'x'));
+			expected.push_back(stream);
+		}
+
+		auto streams = opened.alternate_streams();
+		REQUIRE(streams);
+		for (auto* list : { &*streams, &expected })
+			std::ranges::sort(*list, {}, &alternate_stream::name);
+		CHECK(*streams == expected);
+	}
+	else
+		WARN("This filesystem has no alternate data streams: listing them skipped");
+
+	REQUIRE(opened.close());
+	REQUIRE(file::delete_file(path));
+}
+
+TEST_CASE("Windows open_alternate_stream opens a stream of the open file", "[file][windows]")
+{
+	static constexpr wchar_t path[] = L"thin_io_open_stream.tmp";
+	file::delete_file(path);
+	writeStream(path, "contents");
+
+	file opened;
+	REQUIRE(opened.open(path, file::access_mode::Read));
+	if (opened.volume_has_alternate_streams() != true)
+	{
+		WARN("This filesystem has no alternate data streams: test skipped");
+		REQUIRE(opened.close());
+		REQUIRE(file::delete_file(path));
+		return;
+	}
+	writeStream(std::wstring{ path } + L":extra", "stream");
+
+	SECTION("by its name, in any letter case")
+	{
+		CHECK(readStream(opened, L"extra") == "stream");
+		CHECK(readStream(opened, L"EXTRA") == "stream");
+	}
+
+	SECTION("uncached")
+	{
+		CHECK(readStream(opened, L"extra", file::sys_cache_mode::NoOsCaching) == "stream");
+	}
+
+	SECTION("after the file was renamed")
+	{
+		static constexpr wchar_t renamedPath[] = L"thin_io_open_stream_renamed.tmp";
+		file::delete_file(renamedPath);
+		REQUIRE(rename_entry(path, renamedPath, existing_destination::fail));
+		CHECK(readStream(opened, L"extra") == "stream");
+		REQUIRE(rename_entry(renamedPath, path, existing_destination::fail));
+	}
+
+	SECTION("not one that does not exist, nor one of a file that is not open")
+	{
+		file stream;
+		CHECK_FALSE(stream.open_alternate_stream(opened, L"missing"));
+		CHECK(file::error_code() == ERROR_FILE_NOT_FOUND);
+		CHECK_FALSE(stream.open_alternate_stream(file{}, L"extra"));
+	}
+
+	REQUIRE(opened.close());
+	REQUIRE(file::delete_file(path));
+}
+
+TEST_CASE("Windows open_alternate_stream opens the target's stream for a file opened through a link", "[file][windows][link]")
+{
+	if (test_volume::linksUnsupported())
+		return;
+
+	static constexpr wchar_t directoryPath[] = L"thin_io_stream_target";
+	static constexpr wchar_t targetPath[] = L"thin_io_stream_target\\file.tmp";
+	static constexpr wchar_t linkPath[] = L"thin_io_stream_link";
+	(void)remove_entry(linkPath);
+	(void)remove_entry(targetPath);
+	(void)remove_entry(directoryPath);
+	REQUIRE(create_directory(directoryPath));
+	writeStream(targetPath, "contents");
+
+	file target;
+	REQUIRE(target.open(targetPath, file::access_mode::Read));
+	const bool supported = target.volume_has_alternate_streams() == true;
+	REQUIRE(target.close());
+
+	const auto checkThrough = [](const wchar_t* const pathThroughLink) {
+		file opened;
+		REQUIRE(opened.open(pathThroughLink, file::access_mode::Read));
+		CHECK(readStream(opened, L"extra") == "stream");
+		REQUIRE(opened.close());
+	};
+
+	if (!supported)
+		WARN("This filesystem has no alternate data streams: test skipped");
+	else
+	{
+		writeStream(std::wstring{ targetPath } + L":extra", "stream");
+
+		SECTION("a junction to its folder")
+		{
+			REQUIRE(createJunction(linkPath, directoryPath));
+			checkThrough(L"thin_io_stream_link\\file.tmp");
+			REQUIRE(remove_entry(linkPath));
+		}
+
+		SECTION("a symbolic link to it")
+		{
+			const auto created = create_link(linkPath, link_definition{ .type = link_type::symbolic_link, .target = targetPath });
+			if (!created && created.error().native_code == ERROR_PRIVILEGE_NOT_HELD)
+				WARN("Symbolic-link creation is unavailable: test skipped");
+			else
+			{
+				REQUIRE(created);
+				checkThrough(linkPath);
+				REQUIRE(remove_entry(linkPath));
+			}
+		}
+	}
+
+	REQUIRE(remove_entry(targetPath));
+	REQUIRE(remove_entry(directoryPath));
 }

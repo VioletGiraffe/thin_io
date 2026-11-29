@@ -141,6 +141,7 @@ and hard-link count.
 that as an error and leaves the fallback to the caller.
 
 `copy_file()` is Windows-only: `CopyFileEx` to a new file, cached or uncached, with a progress callback that can cancel it.
+So are the alternate data streams: `file` lists the open file's, and opens one for reading.
 
 `remove_entry()` removes whatever the path names: a file, an empty directory, or a link of any kind. A link's
 target is never removed. On Windows it uses POSIX delete semantics where the filesystem supports them, so the name

@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include <string>
 #include <utility>
+#ifdef _WIN32
+#include <vector>
+#endif
 
 namespace thin_io {
 
@@ -254,6 +257,26 @@ public:
 #ifdef _WIN32
 	[[nodiscard]] inline bool set_hidden(const bool hidden) noexcept {
 		return _impl.set_hidden(hidden);
+	}
+
+	// The open file's alternate data streams, in no particular order.
+	// Empty also where the filesystem has none, or does not implement listing them.
+	[[nodiscard]] inline std::optional<std::vector<alternate_stream>> alternate_streams() const {
+		return _impl.alternate_streams();
+	}
+
+	// Whether the open file's volume has alternate data streams at all
+	[[nodiscard]] inline std::optional<bool> volume_has_alternate_streams() const noexcept {
+		return _impl.volume_has_alternate_streams();
+	}
+
+	// Opens an existing stream of mainFile for reading: the link target's stream where mainFile was opened through a link.
+	// Requires mainFile to be another object, open on the file's contents.
+	// An open file is closed first, even when the new open fails.
+	[[nodiscard]] inline bool open_alternate_stream(const file_interface& mainFile, const native_string& streamName,
+		const sys_cache_mode cacheMode = sys_cache_mode::CachingEnabled)
+	{
+		return _impl.open_alternate_stream(mainFile._impl, streamName, cacheMode);
 	}
 #endif
 

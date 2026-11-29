@@ -62,6 +62,10 @@ public:
 	[[nodiscard]] bool set_permissions(file_permissions permissions) noexcept;
 	[[nodiscard]] bool set_hidden(bool hidden) noexcept;
 
+	[[nodiscard]] std::optional<std::vector<alternate_stream>> alternate_streams() const;
+	[[nodiscard]] std::optional<bool> volume_has_alternate_streams() const noexcept;
+	[[nodiscard]] bool open_alternate_stream(const file_impl& mainFile, const native_string& streamName, sys_cache_mode cacheMode);
+
 	static bool delete_file(const char* filePath) noexcept;
 	static bool delete_file(const wchar_t* filePath) noexcept;
 

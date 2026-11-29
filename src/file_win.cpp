@@ -11,7 +11,11 @@ ENABLE_ENUM_ARITHMETIC(thin_io::file_constants::access_mode);
 #include <Windows.h>
 #include <winternl.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <limits>
+#include <string>
+#include <string_view>
 
 using namespace thin_io;
 
@@ -74,6 +78,31 @@ static_assert(sizeof(file_impl) == sizeof(HANDLE) + sizeof(std::vector<int>)); /
 {
 	constexpr DWORD maxRequestSize = 0xFFFF'0000u;
 	return size < maxRequestSize ? static_cast<DWORD>(size) : maxRequestSize;
+}
+
+static constexpr std::wstring_view streamTypeSuffix = L":$DATA";
+
+// The open file's path with links resolved, in extended-length form. Empty on failure.
+[[nodiscard]] static std::wstring finalPath(const HANDLE handle)
+{
+	// A volume the mount manager does not know, such as some RAM disks, has only the NT path
+	for (const DWORD volumeNameForm : { VOLUME_NAME_DOS, VOLUME_NAME_NT })
+	{
+		std::wstring path(MAX_PATH, L'\0');
+		for (;;)
+		{
+			const auto bufferSize = static_cast<DWORD>(path.size());
+			const DWORD length = ::GetFinalPathNameByHandleW(handle, path.data(), bufferSize, FILE_NAME_OPENED | volumeNameForm);
+			if (length == 0)
+				break;
+
+			path.resize(length);
+			if (length < bufferSize)
+				return volumeNameForm == VOLUME_NAME_NT ? LR"(\\?\GLOBALROOT)" + path : path;
+		}
+	}
+
+	return {};
 }
 
 bool file_impl::open(const char* path, const access_mode accessMode, const open_disposition disposition,
@@ -252,6 +281,70 @@ bool file_impl::set_permissions(const file_permissions permissions) noexcept
 bool file_impl::set_hidden(const bool hidden) noexcept
 {
 	return updateAttributeFlags(_h, FILE_ATTRIBUTE_HIDDEN, hidden ? FILE_ATTRIBUTE_HIDDEN : 0);
+}
+
+std::optional<std::vector<alternate_stream>> file_impl::alternate_streams() const
+{
+	std::vector<uint64_t> buffer(512); // uint64_t: the alignment FILE_STREAM_INFO requires
+	while (::GetFileInformationByHandleEx(_h, FileStreamInfo, buffer.data(), static_cast<DWORD>(buffer.size() * sizeof(uint64_t))) == 0)
+	{
+		switch (::GetLastError())
+		{
+		case ERROR_MORE_DATA:
+			buffer.resize(buffer.size() * 2);
+			break;
+		case ERROR_HANDLE_EOF: // Not even the contents listed
+		case ERROR_INVALID_PARAMETER: // FAT and other filesystems that do not implement the query
+		case ERROR_INVALID_FUNCTION:
+		case ERROR_NOT_SUPPORTED:
+			return std::vector<alternate_stream>{};
+		default:
+			return {};
+		}
+	}
+
+	std::vector<alternate_stream> streams;
+	const auto* entry = reinterpret_cast<const std::byte*>(buffer.data());
+	for (;;)
+	{
+		const auto& info = *reinterpret_cast<const FILE_STREAM_INFO*>(entry);
+		// ":name:$DATA"; the contents of the file are the stream without a name
+		const std::wstring_view listedName{ info.StreamName, info.StreamNameLength / sizeof(wchar_t) };
+		if (listedName.size() > 1 + streamTypeSuffix.size() && listedName.starts_with(L':') && listedName.ends_with(streamTypeSuffix))
+		{
+			const auto name = listedName.substr(1, listedName.size() - 1 - streamTypeSuffix.size());
+			streams.emplace_back(native_string{ name }, static_cast<uint64_t>(info.StreamSize.QuadPart));
+		}
+
+		if (info.NextEntryOffset == 0)
+			return streams;
+		entry += info.NextEntryOffset;
+	}
+}
+
+std::optional<bool> file_impl::volume_has_alternate_streams() const noexcept
+{
+	DWORD filesystemFlags = 0;
+	if (::GetVolumeInformationByHandleW(_h, nullptr, 0, nullptr, nullptr, &filesystemFlags, nullptr, 0) == 0) [[unlikely]]
+		return {};
+
+	return (filesystemFlags & FILE_NAMED_STREAMS) != 0;
+}
+
+bool file_impl::open_alternate_stream(const file_impl& mainFile, const native_string& streamName, const sys_cache_mode cacheMode)
+{
+	assert(&mainFile != this);
+	if (is_open() && !close())
+		return false;
+
+	std::wstring path = finalPath(mainFile._h);
+	if (path.empty()) [[unlikely]]
+		return false;
+
+	path += L':';
+	path += streamName;
+	path += streamTypeSuffix;
+	return open_prepared_path(path.c_str(), access_mode::Read, open_disposition::OpenExisting, cacheMode, sharing_mode::Default);
 }
 
 std::optional<uint64_t> file_impl::pos() const noexcept

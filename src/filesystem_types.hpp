@@ -61,6 +61,15 @@ struct file_permissions {
 	[[nodiscard]] bool operator==(const file_permissions&) const noexcept = default;
 };
 
+#ifdef _WIN32
+struct alternate_stream {
+	native_string name; // Without the leading ':' and the ":$DATA" type
+	uint64_t size = 0;
+
+	[[nodiscard]] bool operator==(const alternate_stream&) const noexcept = default;
+};
+#endif
+
 enum class entry_kind : uint8_t {
 	unknown,
 	regular_file,
