@@ -184,7 +184,7 @@ struct directory_watcher::impl {
 	struct link_watch {
 		impl* watcher = nullptr; // For the volume callback
 		native_string path; // Relative to the root
-		std::optional<entry_identity> targetId;
+		entry_identity targetId;
 		read_slot slot;
 		bool volumeReleased = false; // Its target's volume is going away: closed, and never read again
 	};
@@ -229,8 +229,8 @@ struct directory_watcher::impl {
 	// Unregisters and destroys the links unfollowed under the mutex. Same restriction as unregisterVolumeNotifications().
 	void destroyUnfollowedLinks() noexcept;
 
-	// Shared with the volume callbacks. Held during every disk access after arm() registers them: when the root's callback returns,
-	// the watcher holds nothing open on the volume going away.
+	// Shared with the volume callbacks. Held during every disk access after arm() registers them:
+	// when a volume's callbacks have returned, the watcher holds nothing open on it.
 	std::mutex mutex;
 	std::atomic<int> volumeCallbacksWaiting = 0; // For the mutex
 	std::wstring root; // Prepared and absolute; a trailing separator only on a root
@@ -302,17 +302,25 @@ DWORD CALLBACK onVolumeEvent(HCMNOTIFICATION, PVOID context, CM_NOTIFY_ACTION ac
 	return ERROR_SUCCESS; // Never vetoes the removal
 }
 
-// A followed link's target volume going away closes that link alone: the root's volume stays
+// A followed link's target volume going away closes the links to that volume alone: the root's volume stays
 DWORD CALLBACK onLinkVolumeEvent(HCMNOTIFICATION, PVOID context, CM_NOTIFY_ACTION action, PCM_NOTIFY_EVENT_DATA eventData, DWORD) noexcept
 {
 	if (isVolumeReleaseEvent(action, eventData))
 	{
 		auto& link = *static_cast<directory_watcher::impl::link_watch*>(context);
-		const volume_callback_lock lock{ *link.watcher };
-		link.watcher->closeSlot(link.slot);
-		link.volumeReleased = true;
-		link.watcher->linkVolumeReleased = true;
-		::SetEvent(link.watcher->waitEvent); // The owner then marks the coverage partial
+		auto& watcher = *link.watcher;
+		const volume_callback_lock lock{ watcher };
+		// All of them here: a link whose registration has not completed may get no callback for this event
+		for (const auto& followed : watcher.linkWatches)
+		{
+			if (followed->targetId.filesystem != link.targetId.filesystem)
+				continue;
+
+			watcher.closeSlot(followed->slot);
+			followed->volumeReleased = true;
+		}
+		watcher.linkVolumeReleased = true;
+		::SetEvent(watcher.waitEvent); // The owner then marks the coverage partial
 	}
 
 	return ERROR_SUCCESS; // Never vetoes the removal
@@ -817,13 +825,14 @@ void directory_watcher::impl::followLink(const native_string& relativePath)
 	link->slot.buffer = std::make_unique<uint64_t[]>(rootBufferSize / sizeof(uint64_t));
 	// Opened through the link: the handle is the target directory's
 	link->slot.directory = openDirectoryForWatching(absolutePath(relativePath));
-	if (link->slot.directory == INVALID_HANDLE_VALUE || issueTreeRead(link->slot, true) != ERROR_SUCCESS)
+	const auto targetId = link->slot.directory != INVALID_HANDLE_VALUE ? knownIdentity(link->slot.directory) : std::nullopt;
+	if (!targetId || issueTreeRead(link->slot, true) != ERROR_SUCCESS)
 	{
 		closeSlot(link->slot);
 		coverage = watch_coverage::partial;
 		return;
 	}
-	link->targetId = knownIdentity(link->slot.directory);
+	link->targetId = *targetId;
 
 	link_watch& followed = *linkWatches.emplace_back(std::move(link));
 	registerLinkVolumeNotification(followed);
@@ -913,7 +922,7 @@ void directory_watcher::impl::registerLinkVolumeNotification(link_watch& link) n
 	filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE;
 	filter.u.DeviceHandle.hTarget = link.slot.directory;
 
-	// Meanwhile the root's callback may close the handle and unfollow the link: only destroyUnfollowedLinks() destroys it.
+	// Meanwhile a callback may close the handle, and the root's callback may unfollow the link: only destroyUnfollowedLinks() destroys it.
 	// A handle closed by then fails to register, or reaches a link already closed.
 	mutex.unlock();
 	if (::CM_Register_Notification(&filter, &link, onLinkVolumeEvent, &link.slot.volumeNotification) != CR_SUCCESS)
