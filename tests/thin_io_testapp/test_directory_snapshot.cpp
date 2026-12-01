@@ -55,7 +55,7 @@ void setLastWrite(const char* const path, const int64_t seconds)
 
 } // namespace
 
-TEST_CASE("directory_snapshot compares equal while nothing changes, and differs once an entry is added, renamed or removed", "[snapshot]")
+TEST_CASE("directory_snapshot compares equal while nothing changes; differs once an entry is added / renamed / removed", "[snapshot]")
 {
 	resetTestDirectory();
 	const directory_snapshot initial = takeSnapshot();

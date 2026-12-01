@@ -217,7 +217,7 @@ TEST_CASE("can_list_directory succeeds and fails as list_directory does", "[fs][
 	CHECK(nullProbe.error() == nullListing.error());
 }
 
-TEST_CASE("list_directory with full detail reports sizes, times and permissions", "[fs][directory]")
+TEST_CASE("list_directory with full detail reports sizes / times / permissions", "[fs][directory]")
 {
 	static constexpr char directoryPath[] = "list-directory-full";
 	static constexpr char childDirectoryPath[] = "list-directory-full/child";

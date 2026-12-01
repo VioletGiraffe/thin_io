@@ -429,7 +429,7 @@ static std::string readWholeFile(const char* path)
 	return contents;
 }
 
-TEST_CASE("copy_file copies the contents, the attributes and the alternate streams, reporting the progress", "[fs][copy]")
+TEST_CASE("copy_file copies the contents / the attributes / the alternate streams and reports the progress", "[fs][copy]")
 {
 	removeCopyFiles();
 	const copy_caching caching = GENERATE(copy_caching::cached, copy_caching::uncached);
@@ -487,7 +487,7 @@ TEST_CASE("copy_file copies alternate data streams where the filesystem has them
 	removeCopyFiles();
 }
 
-TEST_CASE("copy_file fails on an existing destination, and removes the destination of a cancelled copy", "[fs][copy]")
+TEST_CASE("copy_file fails on an existing destination; removes the destination of a cancelled copy", "[fs][copy]")
 {
 	removeCopyFiles();
 	writeWholeFile(copySourcePath, patternedText(size_t{ 5 } << 20));
@@ -554,7 +554,7 @@ TEST_CASE("enable_caching lets unaligned I/O through on a file opened uncached",
 }
 #endif
 
-TEST_CASE("remove_entry removes a file and an empty directory, and refuses a non-empty one", "[fs][remove]")
+TEST_CASE("remove_entry removes a file and an empty directory; refuses a non-empty one", "[fs][remove]")
 {
 	static constexpr char directoryPath[] = "remove-entry";
 	static constexpr char filePath[] = "remove-entry/file.bin";

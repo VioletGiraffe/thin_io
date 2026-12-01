@@ -135,7 +135,7 @@ static constexpr uint64_t sparseFileSize = 1024 * 1024 + 1;
 
 } // namespace
 
-TEST_CASE("get_entry_metadata reports regular files, empty files, and directories", "[fs][metadata]")
+TEST_CASE("get_entry_metadata reports regular files / empty files / directories", "[fs][metadata]")
 {
 	static constexpr char directoryPath[] = "entry-metadata-basic";
 	static constexpr char filePath[] = "entry-metadata-basic/file.bin";
@@ -354,7 +354,7 @@ TEST_CASE("set_permissions by path round-trips through get_entry_metadata", "[fs
 	REQUIRE(removeDirectory(directoryPath));
 }
 
-TEST_CASE("get_entry_status reports a file, a directory, and a missing entry", "[fs][status]")
+TEST_CASE("get_entry_status reports a file / a directory / a missing entry", "[fs][status]")
 {
 	static constexpr char directoryPath[] = "entry-status";
 	static constexpr char filePath[] = "entry-status/file.bin";

@@ -680,7 +680,7 @@ TEST_CASE("pread and pwrite at offsets beyond INT64_MAX", "[file]")
 	REQUIRE(file::delete_file(testFilePath));
 }
 
-TEST_CASE("open on an already open file closes it, even when the new open fails", "[file]")
+TEST_CASE("open on an already open file closes it even when the new open fails", "[file]")
 {
 	static constexpr const char firstPath[] = "test-first.file";
 	static constexpr const char secondPath[] = "test-second.file";

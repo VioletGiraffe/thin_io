@@ -218,7 +218,7 @@ private:
 
 } // namespace
 
-TEST_CASE("directory_watcher reports a file created, modified and removed", "[watcher]")
+TEST_CASE("directory_watcher reports a file created / modified / removed", "[watcher]")
 {
 	scratch_tree tree{ "watcher-file-events" };
 	directory_watcher watcher = watchTree(tree.root(), { .recursive = false });
@@ -330,7 +330,7 @@ TEST_CASE("A non-recursive directory_watcher reports nothing below the root's ch
 	CHECK_FALSE(hasEventUnder(events, "sub"));
 }
 
-TEST_CASE("directory_watcher reports nothing below an excluded directory, until it leaves the list", "[watcher]")
+TEST_CASE("directory_watcher reports nothing below an excluded directory until it leaves the list", "[watcher]")
 {
 	scratch_tree tree{ "watcher-excluded" };
 	REQUIRE(create_directory(tree.path("skip").c_str()));
@@ -532,7 +532,7 @@ TEST_CASE("A directory changing beside the root does not stop the watch", "[watc
 	CHECK(stopEvent(events) == nullptr);
 }
 
-TEST_CASE("directory_watcher::release stops the watch with volume_released, after which nothing is pending", "[watcher]")
+TEST_CASE("directory_watcher::release stops the watch with volume_released; nothing is pending after it", "[watcher]")
 {
 	scratch_tree tree{ "watcher-release" };
 	directory_watcher watcher = watchTree(tree.root());
@@ -553,7 +553,7 @@ TEST_CASE("directory_watcher::release stops the watch with volume_released, afte
 	CHECK(after->empty());
 }
 
-TEST_CASE("wait_for_any reports every ready watcher, the waker, and a timeout", "[watcher][wait]")
+TEST_CASE("wait_for_any reports every ready watcher / the waker / a timeout", "[watcher][wait]")
 {
 	scratch_tree first{ "watcher-wait-first" };
 	scratch_tree second{ "watcher-wait-second" };
@@ -622,7 +622,7 @@ TEST_CASE("directory_watcher::watch fails for a missing path and for a file", "[
 #endif
 }
 
-TEST_CASE("directory_watcher reports every entry of a burst, or an overflow", "[watcher]")
+TEST_CASE("directory_watcher reports every entry of a burst or an overflow", "[watcher]")
 {
 	scratch_tree tree{ "watcher-burst" };
 	directory_watcher watcher = watchTree(tree.root(), { .recursive = false });
