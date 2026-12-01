@@ -828,6 +828,27 @@ TEST_CASE("A directory_watcher following links reports a change once when the li
 	}) == 1);
 }
 
+TEST_CASE("A directory_watcher stays signalled when it follows a link that leaves the excluded directories", "[watcher][link]")
+{
+	if (test_volume::linksUnsupported())
+		return;
+
+	scratch_tree outside{ "watcher-link-signal-outside" };
+	REQUIRE(create_directory(outside.path("target").c_str()));
+	scratch_tree tree{ "watcher-link-signal" };
+	REQUIRE(createDirectoryLink(tree.path("link"), outside.path("target")));
+	directory_watcher watcher = watchTree(tree.root(), { .follow_directory_links = true, .excluded_directories = { native("link") } });
+
+	writeFile(tree.path("a.txt"), "x");
+	REQUIRE(watcher.wait_for_events(5s).value_or(false));
+	watcher.set_excluded_directories({});
+	CHECK(watcher.wait_for_events(0ms).value_or(false));
+	(void)readUntilEvent(watcher, watch_event_kind::created, "a.txt");
+
+	writeFile(outside.path("target/b.txt"), "x");
+	(void)readUntilEvent(watcher, watch_event_kind::created, "link/b.txt");
+}
+
 TEST_CASE("A directory_watcher following links reports an overflow at the link's path when its target is deleted", "[watcher][link]")
 {
 	if (test_volume::linksUnsupported())

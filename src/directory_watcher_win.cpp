@@ -9,6 +9,7 @@
 #include <ioevent.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <iterator>
 #include <memory>
@@ -175,7 +176,10 @@ struct directory_watcher::impl {
 	impl& operator=(const impl&) = delete;
 
 	[[nodiscard]] filesystem_result<void> arm(watch_options options);
+	// Requires the mutex, and releases it at times: see admitVolumeCallbacksAndMayWalkOn()
 	[[nodiscard]] std::optional<watch_event> drain(std::vector<watch_event>* events, bool& any);
+	// Requires the mutex. Sets the event if anything is pending: closing a slot and issuing a read both reset it.
+	void signalIfPending() noexcept;
 	// A followed directory link: its target's subtree, read through its own handle and reported under the link's path
 	struct link_watch {
 		impl* watcher = nullptr; // For the volume callback
@@ -198,7 +202,11 @@ struct directory_watcher::impl {
 	[[nodiscard]] native_string absolutePath(std::wstring_view relativePath) const;
 	// Mirrors the directory scans' cycle rule: see watch_options::follow_directory_links
 	[[nodiscard]] bool isFollowableDirectoryLink(const native_string& relativePath) const;
-	// Follows the links under relativeDirectory, which is watched already
+	// Requires the mutex, and releases it while volume callbacks wait for it.
+	// False when a walk must touch nothing more: the watch has stopped, or a followed link's volume is going away.
+	[[nodiscard]] bool admitVolumeCallbacksAndMayWalkOn();
+	// Follows the links under relativeDirectory, which is watched already.
+	// Requires the mutex, and releases it at times: see admitVolumeCallbacksAndMayWalkOn(). So do the functions below that follow links.
 	void followLinksUnder(const native_string& relativeDirectory);
 	void followLink(const native_string& relativePath);
 	// relativePath and what is under it, or only what is under it. An empty path is the root.
@@ -207,6 +215,7 @@ struct directory_watcher::impl {
 	void updateFollowedLinks(const std::vector<watch_event>& events);
 	// Drops the links under the excluded directories, and follows those under the directories that left the list
 	void updateFollowedLinksForExclusions(const std::vector<native_string>& previouslyExcluded);
+	// Requires the mutex, and releases it while registering
 	void registerLinkVolumeNotification(link_watch& link) noexcept;
 	[[nodiscard]] std::optional<stop_reason> rootLossReason() const noexcept;
 	void failRoot(DWORD error) noexcept;
@@ -218,7 +227,10 @@ struct directory_watcher::impl {
 	// Unregisters and destroys the links unfollowed under the mutex. Same restriction as unregisterVolumeNotifications().
 	void destroyUnfollowedLinks() noexcept;
 
-	std::mutex mutex; // Shared with the volume callback
+	// Shared with the volume callbacks. Held during every disk access after arm() registers them: when the root's callback returns,
+	// the watcher holds nothing open on the volume going away.
+	std::mutex mutex;
+	std::atomic<int> volumeCallbacksWaiting = 0; // For the mutex
 	std::wstring root; // Prepared and absolute; a trailing separator only on a root
 	HANDLE waitEvent = nullptr; // Manual-reset; both slots' OVERLAPPED signal it
 	watch_coverage coverage = watch_coverage::complete;
@@ -231,7 +243,7 @@ struct directory_watcher::impl {
 	// The root's handle never reports changes through a link. Stable addresses: the OVERLAPPED and the volume callback refer to them.
 	std::vector<std::unique_ptr<link_watch>> linkWatches;
 	std::vector<std::unique_ptr<link_watch>> unfollowedLinks; // Closed; their volume notification is still registered
-	bool volumeNotificationsRegistered = false; // arm() registers them last: until then, a followed link defers its own
+	bool linkVolumeReleased = false; // Some link's volumeReleased was set since the last drain()
 	std::optional<watch_event> pendingStop;
 	bool stopDelivered = false;
 };
@@ -255,12 +267,32 @@ namespace {
 	}
 }
 
+// A volume callback's lock: a walk holding the mutex lets the callbacks counted here in
+class volume_callback_lock {
+public:
+	explicit volume_callback_lock(directory_watcher::impl& watcher) noexcept : _watcher{ watcher }
+	{
+		++_watcher.volumeCallbacksWaiting;
+		_watcher.mutex.lock();
+		--_watcher.volumeCallbacksWaiting;
+		_watcher.volumeCallbacksWaiting.notify_all();
+	}
+
+	~volume_callback_lock() { _watcher.mutex.unlock(); }
+
+	volume_callback_lock(const volume_callback_lock&) = delete;
+	volume_callback_lock& operator=(const volume_callback_lock&) = delete;
+
+private:
+	directory_watcher::impl& _watcher;
+};
+
 DWORD CALLBACK onVolumeEvent(HCMNOTIFICATION, PVOID context, CM_NOTIFY_ACTION action, PCM_NOTIFY_EVENT_DATA eventData, DWORD) noexcept
 {
 	if (isVolumeReleaseEvent(action, eventData))
 	{
 		auto& watcher = *static_cast<directory_watcher::impl*>(context);
-		std::lock_guard lock{ watcher.mutex };
+		const volume_callback_lock lock{ watcher };
 		watcher.stopWatch(stop_reason::volume_released, {});
 	}
 
@@ -268,15 +300,15 @@ DWORD CALLBACK onVolumeEvent(HCMNOTIFICATION, PVOID context, CM_NOTIFY_ACTION ac
 }
 
 // A followed link's target volume going away closes that link alone: the root's volume stays
-
 DWORD CALLBACK onLinkVolumeEvent(HCMNOTIFICATION, PVOID context, CM_NOTIFY_ACTION action, PCM_NOTIFY_EVENT_DATA eventData, DWORD) noexcept
 {
 	if (isVolumeReleaseEvent(action, eventData))
 	{
 		auto& link = *static_cast<directory_watcher::impl::link_watch*>(context);
-		std::lock_guard lock{ link.watcher->mutex };
+		const volume_callback_lock lock{ *link.watcher };
 		link.watcher->closeSlot(link.slot);
 		link.volumeReleased = true;
+		link.watcher->linkVolumeReleased = true;
 		::SetEvent(link.watcher->waitEvent); // The owner then marks the coverage partial
 	}
 
@@ -345,29 +377,22 @@ filesystem_result<void> directory_watcher::impl::arm(watch_options options)
 	rootId = knownIdentity(rootSlot.directory);
 	if (const DWORD error = issueTreeRead(rootSlot, recursive); error != ERROR_SUCCESS) [[unlikely]]
 		return std::unexpected{ filesystem_error{ .native_code = error } };
-	// Issuing the root's read cleared the event the parent's read may already have set.
-	if (parentSlot.completed())
-		::SetEvent(waitEvent);
 
 	// A network share's notifications come from its server and include every client's changes.
 	coverage = rootTracked ? watch_coverage::complete : watch_coverage::partial;
 
-	// After the root's read is issued, so a link made during the walk is reported, or found by it
-	if (followDirectoryLinks)
-		followLinksUnder({});
-
-	// Last: the callback may run as soon as one registration exists, and close both handles.
-	// So both are read first; registering a handle it already closed fails, or reaches an already stopped watch.
+	// The callback may run as soon as one registration exists, and close both handles: both are read first.
+	// Registering a handle it already closed fails, or reaches an already stopped watch.
 	const HANDLE rootDirectory = rootSlot.directory;
 	const HANDLE parentDirectory = parentSlot.directory;
 	registerVolumeNotification(rootSlot, rootDirectory);
 	registerVolumeNotification(parentSlot, parentDirectory);
-	{
-		std::lock_guard lock{ mutex };
-		volumeNotificationsRegistered = true;
-		for (const auto& link : linkWatches)
-			registerLinkVolumeNotification(*link);
-	}
+
+	std::lock_guard lock{ mutex };
+	// After the root's read is issued, so a link made during the walk is reported, or found by it
+	if (followDirectoryLinks)
+		followLinksUnder({});
+	signalIfPending();
 	return {};
 }
 
@@ -401,6 +426,7 @@ DWORD directory_watcher::impl::issueTreeRead(read_slot& slot, const bool subtree
 
 std::optional<watch_event> directory_watcher::impl::drain(std::vector<watch_event>* const events, bool& any)
 {
+	const bool volumeReleased = std::exchange(linkVolumeReleased, false);
 	if (!stopDelivered && !pendingStop)
 	{
 		// Following links needs the events even when the caller discards them
@@ -425,7 +451,7 @@ std::optional<watch_event> directory_watcher::impl::drain(std::vector<watch_even
 		{
 			for (const native_string& path : lostTargets)
 				unfollowLinks(path, true);
-			if (!lostTargets.empty())
+			if (volumeReleased || !lostTargets.empty())
 				coverage = watch_coverage::partial; // Nothing follows the links again if their targets come back
 			if (followDirectoryLinks)
 				updateFollowedLinks(received);
@@ -444,9 +470,15 @@ std::optional<watch_event> directory_watcher::impl::drain(std::vector<watch_even
 		return std::exchange(pendingStop, std::nullopt);
 	}
 
-	if (rootSlot.completed() || parentSlot.completed() || std::ranges::any_of(linkWatches, [](const auto& link) { return link->slot.completed(); }))
-		::SetEvent(waitEvent);
+	signalIfPending();
 	return {};
+}
+
+void directory_watcher::impl::signalIfPending() noexcept
+{
+	if (pendingStop || linkVolumeReleased || rootSlot.completed() || parentSlot.completed()
+		|| std::ranges::any_of(linkWatches, [](const auto& link) { return link->slot.completed(); }))
+		::SetEvent(waitEvent);
 }
 
 void directory_watcher::impl::processRootCompletion(std::vector<watch_event>* const events, bool& any)
@@ -710,8 +742,25 @@ bool directory_watcher::impl::isFollowableDirectoryLink(const native_string& rel
 	return true;
 }
 
+bool directory_watcher::impl::admitVolumeCallbacksAndMayWalkOn()
+{
+	if (volumeCallbacksWaiting != 0)
+	{
+		mutex.unlock();
+		while (const int waiting = volumeCallbacksWaiting)
+			volumeCallbacksWaiting.wait(waiting);
+		mutex.lock();
+	}
+
+	// A path not walked yet may lead to the released volume too: the whole walk ends, and drain() makes the coverage partial
+	return !pendingStop && !linkVolumeReleased;
+}
+
 void directory_watcher::impl::followLinksUnder(const native_string& relativeDirectory)
 {
+	if (!admitVolumeCallbacksAndMayWalkOn())
+		return;
+
 	const auto entries = list_directory(absolutePath(relativeDirectory).c_str(), listing_detail::basic);
 	if (!entries)
 		return;
@@ -728,7 +777,7 @@ void directory_watcher::impl::followLinksUnder(const native_string& relativeDire
 
 		if (!entry.attributes.is_link)
 			followLinksUnder(path);
-		else if (isFollowableDirectoryLink(path))
+		else if (admitVolumeCallbacksAndMayWalkOn() && isFollowableDirectoryLink(path))
 			followLink(path);
 	}
 }
@@ -763,9 +812,8 @@ void directory_watcher::impl::followLink(const native_string& relativePath)
 	}
 	link->targetId = knownIdentity(link->slot.directory);
 
-	if (volumeNotificationsRegistered)
-		registerLinkVolumeNotification(*link);
-	linkWatches.push_back(std::move(link));
+	link_watch& followed = *linkWatches.emplace_back(std::move(link));
+	registerLinkVolumeNotification(followed);
 	followLinksUnder(relativePath);
 }
 
@@ -787,6 +835,9 @@ void directory_watcher::impl::updateFollowedLinks(const std::vector<watch_event>
 {
 	// A directory that appears may be a link, or hold some
 	const auto appeared = [this](const native_string& path) {
+		if (!admitVolumeCallbacksAndMayWalkOn())
+			return;
+
 		if (isFollowableDirectoryLink(path))
 		{
 			followLink(path);
@@ -832,7 +883,7 @@ void directory_watcher::impl::updateFollowedLinksForExclusions(const std::vector
 
 	for (const native_string& directory : previouslyExcluded)
 	{
-		if (directory.empty() || isExcluded(directory))
+		if (directory.empty() || isExcluded(directory) || !admitVolumeCallbacksAndMayWalkOn())
 			continue;
 		if (isFollowableDirectoryLink(directory))
 			followLink(directory);
@@ -841,15 +892,20 @@ void directory_watcher::impl::updateFollowedLinksForExclusions(const std::vector
 	}
 }
 
-// Requires the mutex. Fails, as registerVolumeNotification() does, for a target with no removable device behind it.
+// Fails, as registerVolumeNotification() does, for a target with no removable device behind it
 void directory_watcher::impl::registerLinkVolumeNotification(link_watch& link) noexcept
 {
 	CM_NOTIFY_FILTER filter{};
 	filter.cbSize = sizeof(filter);
 	filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE;
 	filter.u.DeviceHandle.hTarget = link.slot.directory;
+
+	// Meanwhile the root's callback may close the handle and unfollow the link: only destroyUnfollowedLinks() destroys it.
+	// A handle closed by then fails to register, or reaches a link already closed.
+	mutex.unlock();
 	if (::CM_Register_Notification(&filter, &link, onLinkVolumeEvent, &link.slot.volumeNotification) != CR_SUCCESS)
 		link.slot.volumeNotification = nullptr;
+	mutex.lock();
 }
 
 void directory_watcher::impl::destroyUnfollowedLinks() noexcept
@@ -1030,7 +1086,10 @@ void directory_watcher::set_excluded_directories(std::vector<native_string> dire
 		std::lock_guard lock{ _impl->mutex };
 		const std::vector<native_string> previous = std::exchange(_impl->excludedDirectories, std::move(normalized));
 		if (_impl->followDirectoryLinks && !_impl->pendingStop && !_impl->stopDelivered)
+		{
 			_impl->updateFollowedLinksForExclusions(previous);
+			_impl->signalIfPending();
+		}
 	}
 	_impl->destroyUnfollowedLinks();
 }

@@ -104,7 +104,9 @@ public:
 
 	// Signalled while notifications are pending: an event HANDLE on Windows, a readable fd on POSIX.
 	[[nodiscard]] native_wait_handle wait_handle() const noexcept;
-	// Never blocks; empty when nothing is pending.
+	// Never waits for a notification; empty when nothing is pending.
+	// This and discard_events() walk the directories that appeared, and the whole tree after an overflow, when the watch follows links
+	// or, on Linux, is recursive.
 	[[nodiscard]] filesystem_result<std::vector<watch_event>> read_events();
 	// Drains the pending notifications without building events, and re-arms.
 	[[nodiscard]] filesystem_result<discarded_events> discard_events();
