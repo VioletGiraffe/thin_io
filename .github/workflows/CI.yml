@@ -72,7 +72,7 @@ jobs:
       if: runner.os == 'Linux'
       run: |
         set -e
-        sudo apt-get update
+        ./.github/apt_install.sh dosfstools
         # uid and gid: these filesystems store no owner, and the tests run unprivileged.
         mount_options="loop,uid=$(id -u),gid=$(id -g)"
         directories=
@@ -80,7 +80,7 @@ jobs:
         # A new runner kernel can precede its extra modules package in the archive: exFAT is skipped until it lands.
         extra_modules="linux-modules-extra-$(uname -r)"
         if apt-cache show "$extra_modules" > /dev/null 2>&1; then
-          sudo apt-get install -y --no-install-recommends exfatprogs "$extra_modules"
+          ./.github/apt_install.sh exfatprogs "$extra_modules"
           sudo modprobe exfat
           truncate -s 128M "$RUNNER_TEMP/exfat.img"
           mkfs.exfat "$RUNNER_TEMP/exfat.img"
@@ -91,7 +91,6 @@ jobs:
         else
           echo "::warning title=exFAT tests skipped::$extra_modules is not in the package archive"
         fi
-        sudo apt-get install -y --no-install-recommends dosfstools
         truncate -s 128M "$RUNNER_TEMP/fat32.img"
         mkfs.vfat -F 32 "$RUNNER_TEMP/fat32.img"
         sudo mkdir -p /mnt/tio-fat32
