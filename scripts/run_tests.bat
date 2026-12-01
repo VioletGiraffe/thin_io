@@ -1,8 +1,8 @@
 @echo off
-:: Builds the tests with CMake and runs them, the same commands as CI. Exit code: 1 on a build or test failure, 2 when
-:: CMake is not found.
+:: Builds the tests with CMake and runs them, the same commands as CI. Exit code: 1 on a build or test failure, 2 on
+:: invalid arguments or when CMake is not found.
 :: Visual Studio's bundled CMake is used when none is on PATH.
-:: Arguments, in this order:
+:: Arguments, in any order:
 ::   debug - optional: the debug configuration; the default is release;
 ::   build | nobuild - optional: build without running, or run what is already built;
 ::   directories to run the tests in as well, such as one on a FAT32 or an exFAT volume. The tests create their
@@ -11,42 +11,70 @@ setlocal
 set "root=%~dp0.."
 
 set "configuration=Release"
-if /i "%~1"=="debug" set "configuration=Debug"
-if "%configuration%"=="Debug" shift
-set "buildDirectory=%root%\build\%configuration%"
-
 set "mode=all"
-if /i "%~1"=="build" set "mode=build"
-if /i "%~1"=="nobuild" set "mode=nobuild"
-if not "%mode%"=="all" shift
+set "directoryCount=0"
+
+:read_next_argument
+if [%1]==[] goto arguments_read
+if /i "%~1"=="debug" set "configuration=Debug" & shift & goto read_next_argument
+if /i "%~1"=="build" goto read_mode
+if /i "%~1"=="nobuild" goto read_mode
+:: An empty argument would be checked as \, the root of the drive
+if not "%~1"=="" if exist "%~1\" goto read_directory
+echo Neither an option nor a directory: "%~1" 1>&2
+exit /b 2
+
+:read_directory
+set /a directoryCount+=1
+set "directory%directoryCount%=%~1"
+shift
+goto read_next_argument
+
+:read_mode
+if not "%mode%"=="all" (
+	echo Only one build or nobuild is accepted. 1>&2
+	exit /b 2
+)
+set "mode=%~1"
+shift
+goto read_next_argument
+
+:arguments_read
+if /i "%mode%"=="build" if not "%directoryCount%"=="0" (
+	echo Directories are for running the tests, and build does not run them. 1>&2
+	exit /b 2
+)
+set "buildDirectory=%root%\build\%configuration%"
 
 :: ctest comes with CMake, so a run without a build needs it too
 where cmake >nul 2>nul || call :add_visual_studio_cmake_to_path || exit /b 2
 
-if "%mode%"=="nobuild" goto run
+if /i "%mode%"=="nobuild" goto run
 :: CMAKE_BUILD_TYPE for single-config generators, --config / -C for multi-config ones
 :: -Wno-unused-cli: a multi-config generator warns that CMAKE_BUILD_TYPE is unused
 cmake -S "%root%\tests" -B "%buildDirectory%" -Wno-unused-cli -DCMAKE_BUILD_TYPE=%configuration% "-DOUTPUT_DIR=%buildDirectory%\bin" || exit /b 1
 cmake --build "%buildDirectory%" --config %configuration% --parallel || exit /b 1
-if "%mode%"=="build" exit /b 0
+if /i "%mode%"=="build" exit /b 0
 
 :run
 ctest --test-dir "%buildDirectory%" -C %configuration% --output-on-failure --no-tests=error || exit /b 1
 
 set "failed="
-:run_in_next_directory
-if "%~1"=="" goto finished
-echo.
-echo ===== tests in %~1
-pushd "%~1" || exit /b 1
-"%buildDirectory%\bin\tests.exe" || set "failed=1"
-popd
-shift
-goto run_in_next_directory
-
-:finished
+for /l %%i in (1,1,%directoryCount%) do call :run_tests_in_directory %%i || set "failed=1"
 if defined failed exit /b 1
 exit /b 0
+
+:: %1 - the directory's number
+:run_tests_in_directory
+setlocal enabledelayedexpansion
+set "directory=!directory%1!"
+echo.
+echo ===== tests in !directory!
+pushd "!directory!" || exit /b 1
+"!buildDirectory!\bin\tests.exe"
+set "result=!errorlevel!"
+popd
+exit /b %result%
 
 :add_visual_studio_cmake_to_path
 set "vswhere=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"

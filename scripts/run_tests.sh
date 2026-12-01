@@ -1,7 +1,8 @@
 #!/bin/sh
 
-# Builds the tests with CMake and runs them, the same commands as CI. Exit code: non-zero on a build or test failure.
-# Arguments, in this order:
+# Builds the tests with CMake and runs them, the same commands as CI. Exit code: non-zero on invalid arguments or a
+# build or test failure.
+# Arguments, in any order:
 #   debug - optional: the debug configuration; the default is release;
 #   build | nobuild - optional: build without running, or run what is already built;
 #   directories to run the tests in as well, such as one on a FAT32 or an exFAT volume. The tests create their
@@ -12,19 +13,35 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 configuration=Release
-if [ "${1:-}" = debug ]; then
-	configuration=Debug
+mode=all
+# Leaves only the directories in "$@": each argument is taken off the front, and a directory is put back at the end
+for argument in "$@"; do
 	shift
+	case "$argument" in
+		debug)
+			configuration=Debug
+			;;
+		build | nobuild)
+			if [ "$mode" != all ]; then
+				echo "Only one build or nobuild is accepted." >&2
+				exit 2
+			fi
+			mode=$argument
+			;;
+		*)
+			if [ ! -d "$argument" ]; then
+				printf 'Neither an option nor a directory: "%s"\n' "$argument" >&2
+				exit 2
+			fi
+			set -- "$@" "$argument"
+			;;
+	esac
+done
+if [ "$mode" = build ] && [ $# -ne 0 ]; then
+	echo "Directories are for running the tests, and build does not run them." >&2
+	exit 2
 fi
 BUILD_DIRECTORY="$ROOT/build/$configuration"
-
-mode=all
-case "${1:-}" in
-	build | nobuild)
-		mode=$1
-		shift
-		;;
-esac
 
 # CMAKE_BUILD_TYPE for single-config generators, --config / -C for multi-config ones
 # -Wno-unused-cli: a multi-config generator warns that CMAKE_BUILD_TYPE is unused
