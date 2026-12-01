@@ -45,8 +45,7 @@ thin_io_add_msvc_options(${TARGET_NAME})
 if (MSVC)
 	target_compile_options(${TARGET_NAME} PRIVATE /Zc:char8_t /FS /wd4251)
 	target_compile_definitions(${TARGET_NAME} PRIVATE _SCL_SECURE_NO_WARNINGS _CRT_SECURE_NO_WARNINGS)
-	# /ZI in Debug, /Zi otherwise
-	set_target_properties(${TARGET_NAME} PROPERTIES MSVC_DEBUG_INFORMATION_FORMAT $<IF:$<CONFIG:Debug>,EditAndContinue,ProgramDatabase>)
+	set_target_properties(${TARGET_NAME} PROPERTIES MSVC_DEBUG_INFORMATION_FORMAT ProgramDatabase) # /Zi
 	target_link_options(${TARGET_NAME} PRIVATE /DEBUG $<$<CONFIG:Debug>:/INCREMENTAL> "$<$<CONFIG:Release>:/OPT:REF;/OPT:ICF;/TIME>")
 elseif (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 	target_compile_options(${TARGET_NAME} PRIVATE -ggdb3)
