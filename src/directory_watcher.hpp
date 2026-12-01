@@ -3,6 +3,7 @@
 #include "filesystem_error.hpp"
 #include "filesystem_types.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -48,7 +49,8 @@ struct watch_event {
 // partial:
 // - Linux, macOS: a network or virtual volume, whose notifications report only the changes this machine makes;
 // - Linux: a directory under the root, or an ancestor of it, that cannot be watched;
-// - Windows: a root whose parent cannot be watched, so the root's own rename goes unreported.
+// - Windows: a root whose parent cannot be watched, so the root's own rename goes unreported;
+// - a lost link target, or an aborted walk: see watch_options.
 // Windows: a network share counts as complete, its server reporting every client's changes; a server that accepts the
 // watch and never notifies is not detected.
 enum class watch_coverage : uint8_t {
@@ -69,6 +71,9 @@ struct watch_options {
 	// Relative to the root. Nothing under them is reported or, on Linux, watched; nor is their own modification.
 	std::vector<native_string> excluded_directories;
 	double coalescing_latency_seconds = 0.05; // FSEvents only.
+	// Must outlive the watcher. Setting it, from any thread, ends a walk at the next directory or link, and the coverage turns partial.
+	// For a watcher no longer needed: what a walk skipped stays unwatched.
+	const std::atomic<bool>* abort_walks = nullptr;
 };
 
 // What discard_events() drained.

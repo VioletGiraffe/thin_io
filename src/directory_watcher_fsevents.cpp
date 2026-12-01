@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -143,6 +144,8 @@ struct directory_watcher::impl {
 	[[nodiscard]] std::optional<watch_event> drain(std::vector<watch_event>* events, bool& any);
 	void interpret(const std::vector<stream_event>& received, std::vector<watch_event>* events);
 	[[nodiscard]] std::optional<std::string> relativePath(std::string_view absolutePath) const;
+	// Whether watch_options::abort_walks is set. The walk that this ends leaves the coverage partial.
+	[[nodiscard]] bool walksAborted() noexcept;
 	// Follows the links under relativeDirectory, which is watched already
 	void followLinksUnder(const std::string& relativeDirectory);
 	void followLink(const std::string& relativePath);
@@ -186,6 +189,7 @@ struct directory_watcher::impl {
 	std::vector<std::unique_ptr<link_stream>> linkStreams; // Stable addresses: their streams' callbacks refer to them
 	uint64_t lastLinkId = 0;
 	std::vector<native_string> excludedDirectories;
+	const std::atomic<bool>* abortWalks = nullptr;
 	std::optional<entry_identity> rootId;
 	std::string mountPoint; // Of the root's volume; empty when unknown
 	watch_coverage coverage = watch_coverage::complete;
@@ -261,6 +265,7 @@ filesystem_result<void> directory_watcher::impl::arm(const char* const rootPath,
 	followDirectoryLinks = options.recursive && options.follow_directory_links;
 	coalescingLatency = options.coalescing_latency_seconds;
 	excludedDirectories = normalizedRelativeDirectories(std::move(options.excluded_directories));
+	abortWalks = options.abort_walks;
 
 	root = rootPath;
 	if (!root.starts_with('/'))
@@ -604,8 +609,20 @@ void directory_watcher::impl::stopWatch(const stop_reason reason, const filesyst
 	signal(); // A waiter wakes for the stop
 }
 
+bool directory_watcher::impl::walksAborted() noexcept
+{
+	if (abortWalks == nullptr || !*abortWalks)
+		return false;
+
+	coverage = watch_coverage::partial;
+	return true;
+}
+
 void directory_watcher::impl::followLinksUnder(const std::string& relativeDirectory)
 {
+	if (walksAborted())
+		return;
+
 	const auto entries = list_directory(joinedPath(root, relativeDirectory).c_str(), listing_detail::basic);
 	if (!entries)
 		return;
@@ -618,7 +635,7 @@ void directory_watcher::impl::followLinksUnder(const std::string& relativeDirect
 
 		if (entry.attributes.is_link)
 		{
-			if (isFollowableDirectoryLink(root, path))
+			if (!walksAborted() && isFollowableDirectoryLink(root, path))
 				followLink(path);
 		}
 		else if (entry.attributes.kind == entry_kind::directory)
@@ -700,6 +717,9 @@ void directory_watcher::impl::updateFollowedLinks(const std::vector<watch_event>
 {
 	// A directory that appears may be a link, or hold some
 	const auto appeared = [this](const std::string& path) {
+		if (walksAborted())
+			return;
+
 		if (isFollowableDirectoryLink(root, path))
 		{
 			followLink(path);
@@ -755,7 +775,7 @@ void directory_watcher::impl::updateFollowedLinksForExclusions(const std::vector
 
 	for (const native_string& directory : previouslyExcluded)
 	{
-		if (directory.empty() || isExcluded(directory, excludedDirectories))
+		if (directory.empty() || isExcluded(directory, excludedDirectories) || walksAborted())
 			continue;
 		if (isFollowableDirectoryLink(root, directory))
 			followLink(directory);

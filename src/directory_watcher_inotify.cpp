@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -62,6 +63,8 @@ struct directory_watcher::impl {
 	void flushMoveSource(std::vector<watch_event>* events);
 	// Entries created or moved in at paths: reported, and a directory or a followed link watched
 	void appear(const std::vector<std::string>& paths, entry_kind kind, bool moved, std::vector<watch_event>* events);
+	// Whether watch_options::abort_walks is set. The walk that this ends leaves the coverage partial.
+	[[nodiscard]] bool walksAborted() noexcept;
 	// Places a watch on a directory under the root, and on the directories under it. events: the entries found, as created.
 	[[nodiscard]] filesystem_result<void> watchSubtree(const std::string& relativeDirectory, std::vector<watch_event>* events);
 	void unwatchSubtree(std::string_view relativeDirectory) noexcept;
@@ -88,6 +91,7 @@ struct directory_watcher::impl {
 	bool recursive = true;
 	bool followDirectoryLinks = false;
 	std::vector<native_string> excludedDirectories;
+	const std::atomic<bool>* abortWalks = nullptr;
 	std::optional<entry_identity> rootId;
 	watch_coverage coverage = watch_coverage::complete;
 	int rootWatch = -1;
@@ -120,6 +124,7 @@ filesystem_result<void> directory_watcher::impl::arm(const char* const rootPath,
 	recursive = options.recursive;
 	followDirectoryLinks = options.recursive && options.follow_directory_links;
 	excludedDirectories = normalizedRelativeDirectories(std::move(options.excluded_directories));
+	abortWalks = options.abort_walks;
 
 	root = rootPath;
 	if (!root.starts_with('/'))
@@ -183,8 +188,20 @@ filesystem_result<void> directory_watcher::impl::arm(const char* const rootPath,
 	return {};
 }
 
+bool directory_watcher::impl::walksAborted() noexcept
+{
+	if (abortWalks == nullptr || !*abortWalks)
+		return false;
+
+	coverage = watch_coverage::partial;
+	return true;
+}
+
 filesystem_result<void> directory_watcher::impl::watchSubtree(const std::string& relativeDirectory, std::vector<watch_event>* const events)
 {
+	if (walksAborted())
+		return {};
+
 	const std::string absoluteDirectory = joinedPath(realRoot, relativeDirectory);
 	if (!relativeDirectory.empty())
 	{
@@ -231,7 +248,7 @@ filesystem_result<void> directory_watcher::impl::watchSubtree(const std::string&
 			if (auto placed = watchSubtree(path, events); !placed) [[unlikely]]
 				return placed;
 		}
-		else if (followDirectoryLinks && entry.attributes.is_link && isFollowableDirectoryLink(realRoot, path))
+		else if (followDirectoryLinks && entry.attributes.is_link && !walksAborted() && isFollowableDirectoryLink(realRoot, path))
 		{
 			followedLinks.insert(path);
 			if (auto placed = watchSubtree(path, events); !placed) [[unlikely]]
@@ -279,7 +296,7 @@ void directory_watcher::impl::moveWatchedPaths(const std::string_view from, cons
 
 void directory_watcher::impl::followIfDirectoryLink(const std::string& relativePath, std::vector<watch_event>* const events)
 {
-	if (!followDirectoryLinks || isExcluded(relativePath, excludedDirectories) || !isFollowableDirectoryLink(realRoot, relativePath))
+	if (!followDirectoryLinks || isExcluded(relativePath, excludedDirectories) || walksAborted() || !isFollowableDirectoryLink(realRoot, relativePath))
 		return;
 
 	followedLinks.insert(relativePath);

@@ -202,8 +202,10 @@ struct directory_watcher::impl {
 	[[nodiscard]] native_string absolutePath(std::wstring_view relativePath) const;
 	// Mirrors the directory scans' cycle rule: see watch_options::follow_directory_links
 	[[nodiscard]] bool isFollowableDirectoryLink(const native_string& relativePath) const;
+	// Whether watch_options::abort_walks is set. The walk that this ends leaves the coverage partial.
+	[[nodiscard]] bool walksAborted() noexcept;
 	// Requires the mutex, and releases it while volume callbacks wait for it.
-	// False when a walk must touch nothing more: the watch has stopped, or a followed link's volume is going away.
+	// False when a walk must touch nothing more: the watch has stopped, a followed link's volume is going away, or the walks are aborted.
 	[[nodiscard]] bool admitVolumeCallbacksAndMayWalkOn();
 	// Follows the links under relativeDirectory, which is watched already.
 	// Requires the mutex, and releases it at times: see admitVolumeCallbacksAndMayWalkOn(). So do the functions below that follow links.
@@ -237,6 +239,7 @@ struct directory_watcher::impl {
 	bool recursive = true;
 	bool followDirectoryLinks = false;
 	std::vector<native_string> excludedDirectories;
+	const std::atomic<bool>* abortWalks = nullptr;
 	std::optional<entry_identity> rootId; // Of the directory rootSlot watches
 	read_slot rootSlot;
 	read_slot parentSlot; // Directory renames in the parent: the root's own handle never reports the root moving
@@ -337,6 +340,7 @@ filesystem_result<void> directory_watcher::impl::arm(watch_options options)
 	recursive = options.recursive;
 	followDirectoryLinks = options.recursive && options.follow_directory_links;
 	excludedDirectories = normalizedRelativeDirectories(std::move(options.excluded_directories));
+	abortWalks = options.abort_walks;
 
 	waitEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
 	if (waitEvent == nullptr) [[unlikely]]
@@ -742,6 +746,15 @@ bool directory_watcher::impl::isFollowableDirectoryLink(const native_string& rel
 	return true;
 }
 
+bool directory_watcher::impl::walksAborted() noexcept
+{
+	if (abortWalks == nullptr || !*abortWalks)
+		return false;
+
+	coverage = watch_coverage::partial;
+	return true;
+}
+
 bool directory_watcher::impl::admitVolumeCallbacksAndMayWalkOn()
 {
 	if (volumeCallbacksWaiting != 0)
@@ -753,7 +766,7 @@ bool directory_watcher::impl::admitVolumeCallbacksAndMayWalkOn()
 	}
 
 	// A path not walked yet may lead to the released volume too: the whole walk ends, and drain() makes the coverage partial
-	return !pendingStop && !linkVolumeReleased;
+	return !pendingStop && !linkVolumeReleased && !walksAborted();
 }
 
 void directory_watcher::impl::followLinksUnder(const native_string& relativeDirectory)

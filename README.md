@@ -201,7 +201,7 @@ changed in metadata alone, and renamed, with paths relative to the root. Impleme
 - `watch_options::follow_directory_links` watches the subtrees that directory links under the root point to, with the
   cycle rule of a directory scan. No notification API follows links, so each followed link costs what a root does:
   a directory handle and a read on Windows, a stream on macOS. Arming walks the whole tree to find them, as Linux
-  always does.
+  always does. Setting `watch_options::abort_walks` ends such a walk early.
 
 Limits:
 

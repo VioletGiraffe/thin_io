@@ -6,6 +6,7 @@
 #include "fs.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <iostream>
@@ -864,6 +865,40 @@ TEST_CASE("A directory_watcher following links reports an overflow at the link's
 	REQUIRE(remove_entry(outside.path("target").c_str()));
 	const auto events = readUntilEvent(watcher, watch_event_kind::overflow, "link");
 	CHECK(stopEvent(events) == nullptr);
+}
+
+TEST_CASE("A directory_watcher whose walks are aborted follows no links and reports partial coverage", "[watcher][link]")
+{
+	if (test_volume::linksUnsupported())
+		return;
+
+	scratch_tree outside{ "watcher-link-aborted-outside" };
+	REQUIRE(create_directory(outside.path("target").c_str()));
+	scratch_tree tree{ "watcher-link-aborted" };
+	std::atomic<bool> abortWalks{ false };
+
+	SECTION("Before the watch")
+	{
+		REQUIRE(createDirectoryLink(tree.path("link"), outside.path("target")));
+		abortWalks = true;
+		directory_watcher watcher = watchTree(tree.root(), { .follow_directory_links = true, .abort_walks = &abortWalks });
+		CHECK(watcher.coverage() == watch_coverage::partial);
+
+		writeFile(outside.path("target/a.txt"), "x");
+		CHECK_FALSE(hasEventUnder(readThroughMarker(watcher, tree, "marker"), "link"));
+	}
+
+	SECTION("After the watch")
+	{
+		directory_watcher watcher = watchTree(tree.root(), { .follow_directory_links = true, .abort_walks = &abortWalks });
+		abortWalks = true;
+		REQUIRE(createDirectoryLink(tree.path("link"), outside.path("target")));
+		(void)readUntilEvent(watcher, watch_event_kind::created, "link");
+		CHECK(watcher.coverage() == watch_coverage::partial);
+
+		writeFile(outside.path("target/a.txt"), "x");
+		CHECK_FALSE(hasEventUnder(readThroughMarker(watcher, tree, "marker"), "link"));
+	}
 }
 
 TEST_CASE("A directory_watcher not following links reports nothing in a link's target", "[watcher][link]")
