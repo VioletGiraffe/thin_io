@@ -708,7 +708,8 @@ TEST_CASE("Windows: a network share is watched with complete coverage", "[watche
 	directory_watcher watcher = watchTree(share, { .recursive = false });
 	CHECK(watcher.coverage() == watch_coverage::complete);
 
-	writeFile(tree.path("a.txt"), "one");
+	// Through the share: a local write can come before the server has the watch request, and then goes unreported
+	writeFile(share + LR"(\a.txt)", "one");
 	(void)readUntilEvent(watcher, watch_event_kind::created, "a.txt");
 }
 #endif
