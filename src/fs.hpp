@@ -66,6 +66,12 @@ namespace thin_io {
 [[nodiscard]] filesystem_result<entry_status> get_entry_status(const wchar_t* path, link_behavior linkBehavior) noexcept;
 #endif
 
+#ifdef __APPLE__
+// Whether the system presents the directory at path, or with follow the target of a link, as a single file, as it does
+// an application. False for anything but a directory. A trailing separator is ignored.
+[[nodiscard]] filesystem_result<bool> is_package(const char* path, link_behavior linkBehavior) noexcept;
+#endif
+
 // Reads metadata for one filesystem entry. linkBehavior explicitly selects whether a symbolic link or reparse point
 // is inspected itself or resolved to its target.
 [[nodiscard]] filesystem_result<entry_metadata> get_entry_metadata(const char* path, link_behavior linkBehavior) noexcept;

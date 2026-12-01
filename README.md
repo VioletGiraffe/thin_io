@@ -108,6 +108,9 @@ Resolving a link costs one extra query for that link only. It fills `link_target
 it reads the find data, so it also works for entries that cannot be opened, such as the paging file. Where the parent
 directory cannot be listed, it reads the entry's own attributes instead.
 
+`is_package()`, macOS only, reports whether the system presents a directory as a single file, as it does an
+application. Consumers that call it link `-framework CoreFoundation`.
+
 ### Detailed entry metadata
 
 `get_entry_metadata()` requires an explicit `link_behavior`: `follow` describes the target, while `do_not_follow`

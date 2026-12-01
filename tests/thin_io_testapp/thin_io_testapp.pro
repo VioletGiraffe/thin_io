@@ -81,7 +81,7 @@ Debug:LIB_PATH += $${PWD}/../../../bin/debug
 Release:LIB_PATH += $${PWD}/../../../bin/release
 
 LIBS += -L$${LIB_PATH} -lthin_io
-mac*:LIBS += -framework CoreServices # FSEvents, for directory_watcher
+mac*:LIBS += -framework CoreServices -framework CoreFoundation # CoreServices: FSEvents, for directory_watcher; CoreFoundation: is_package and directory_watcher
 
 mac*|linux*|freebsd*{
 	PRE_TARGETDEPS += $${LIB_PATH}/libthin_io.a
@@ -110,6 +110,8 @@ win*|linux*|mac*:SOURCES += test_directory_watcher.cpp
 win*:SOURCES += \
 	test_file_win.cpp \
 	test_windows_path.cpp
+
+mac*:SOURCES += test_package_mac.cpp
 
 HEADERS += catch_thin_io.hpp \
 	test_reparse_win.hpp \

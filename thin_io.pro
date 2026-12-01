@@ -100,7 +100,7 @@ linux*|mac* {
 	SOURCES += src/directory_watcher_posix.cpp
 }
 linux*:SOURCES += src/directory_watcher_inotify.cpp
-mac*:SOURCES += src/directory_watcher_fsevents.cpp
+mac*:SOURCES += src/directory_watcher_fsevents.cpp src/package_mac.cpp
 
 win*{
 	DEFINES += WIN32_LEAN_AND_MEAN NOMINMAX

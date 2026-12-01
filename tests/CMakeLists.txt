@@ -32,6 +32,10 @@ if (WIN32)
 	)
 endif()
 
+if (APPLE)
+	target_sources(${TARGET_NAME} PRIVATE thin_io_testapp/test_package_mac.cpp)
+endif()
+
 # The library under test; it also brings the C++23 requirement
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/.. thin_io)
 target_link_libraries(${TARGET_NAME} PRIVATE thin_io)
