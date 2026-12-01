@@ -114,7 +114,7 @@ jobs:
         THIN_IO_UNMOUNT_COMMAND: hdiutil detach /Volumes/TIOFAT32
       run: |
         mkdir "$THIN_IO_UNMOUNT_DIRECTORY"
-        build/bin/tests "[unmount]"
+        build/Release/bin/tests "[unmount]"
 
     - name: Unmount test - Linux
       if: runner.os == 'Linux'
@@ -123,4 +123,4 @@ jobs:
         THIN_IO_UNMOUNT_COMMAND: sudo umount /mnt/tio-fat32
       run: |
         mkdir "$THIN_IO_UNMOUNT_DIRECTORY"
-        build/bin/tests "[unmount]"
+        build/Release/bin/tests "[unmount]"
