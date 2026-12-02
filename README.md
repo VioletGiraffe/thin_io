@@ -190,8 +190,9 @@ changed in metadata alone, and renamed, with paths relative to the root. Impleme
   the macOS FSEvents queue. A mutex in each watcher guards its state against them.
 - A deleted, moved or replaced root ends the watch with a `stopped` event and its reason. The watcher never re-arms
   itself: the caller watches the path again.
-- An open watch never blocks an eject: it releases its handles when the volume is locked for eject, dismounted or
-  removed, and reports `stopped`.
+- An open watch never blocks an eject: it closes its handles when the eject starts, and reports `stopped` once the volume
+  is ejected, unmounted or removed. On Windows, an eject that another program blocks, or a dismounted volume mounted
+  again, reports an overflow instead.
 - `coverage()` is `partial` where notifications may miss changes, such as a Linux or macOS network volume, which
   reports only this machine's changes; `directory_watcher.hpp` lists every case. A Windows network share is `complete`:
   its server reports every client's changes. A caller that must not miss changes polls a `partial` watch with
