@@ -12,6 +12,7 @@ or directory timestamps, and directory change watching.
 | [`src/fs.hpp`](src/fs.hpp) | Timestamp operations, and synchronous single-directory discovery and accounting |
 | [`src/directory_watcher.hpp`](src/directory_watcher.hpp) | Change notifications for one directory or a subtree |
 | [`src/directory_snapshot.hpp`](src/directory_snapshot.hpp) | Polling one directory for changes where notifications may never arrive |
+| [`src/volume_eject_guard.hpp`](src/volume_eject_guard.hpp) | Keeping a program's own accesses to a removable volume out of its eject's way |
 | [`src/qt_paths.hpp`](src/qt_paths.hpp) | Header-only conversion between `QString` and native paths, for callers that use Qt; the library itself does not |
 
 ## Native path contract
@@ -186,8 +187,8 @@ changed in metadata alone, and renamed, with paths relative to the root. Impleme
 
 - thin_io starts no threads. The caller waits on `wait_handle()` (an event handle on Windows, an fd on POSIX) in its
   own event loop, or blocks in `wait_for_events()` or `wait_for_any()`.
-- The operating system runs thin_io code on its own thread in two places: the Windows volume notification callback and
-  the macOS FSEvents queue. A mutex in each watcher guards its state against them.
+- The operating system runs thin_io code on its own thread in two places: the Windows volume notification callbacks, of
+  watchers and of `volume_eject_guard`, and the macOS FSEvents queue. A mutex in each object guards its state against them.
 - A deleted, moved or replaced root ends the watch with a `stopped` event and its reason. The watcher never re-arms
   itself: the caller watches the path again.
 - An open watch never blocks an eject: it closes its handles when the eject starts, and reports `stopped` once the volume
@@ -199,6 +200,10 @@ changed in metadata alone, and renamed, with paths relative to the root. Impleme
   `directory_snapshot`
   ([`src/directory_snapshot.hpp`](src/directory_snapshot.hpp)): two snapshots of a directory compare unequal when an
   entry was added, removed or renamed, or changed in size, modification time, attributes or permissions.
+- A poll's listing can block an eject on Windows when the eject's lock lands during it. A listing under a
+  `volume_eject_guard` access keeps out of the eject's way: the eject waits for the access, and no access begins until
+  another program blocks the eject, nor ever after a completed one. Where the guard cannot register for the volume's
+  device notifications, every access begins.
 - `watch_options::follow_directory_links` watches the subtrees that directory links under the root point to, with the
   cycle rule of a directory scan. No notification API follows links, so each followed link costs what a root does:
   a directory handle and a read on Windows, a stream on macOS. Arming walks the whole tree to find them, as Linux

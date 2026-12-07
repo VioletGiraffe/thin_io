@@ -1,12 +1,11 @@
 #include "directory_watcher.hpp"
+#include "eject_steps_win.hpp"
 #include "fs.hpp"
 #include "handle_win.hpp"
 #include "windows_path_win.hpp"
 
 #include <Windows.h>
 #include <cfgmgr32.h>
-#include <initguid.h> // Before ioevent.h, so that its GUIDs are defined here
-#include <ioevent.h>
 
 #include <algorithm>
 #include <atomic>
@@ -270,46 +269,6 @@ struct directory_watcher::impl {
 };
 
 namespace {
-
-enum class eject_step : uint8_t {
-	none,
-	started,     // The handles on the volume must close before the callback returns
-	volumeStays, // Another program kept the volume, or a dismounted volume was mounted again
-	completed
-};
-
-// Safely Remove of removable media locks the volume, sends no query-remove, and unlocks it once the media is ejected.
-// A program that locks and unlocks the volume without an eject looks the same, and so does an eject blocked on another volume of the disk.
-// A dismount alone has no completion event: the volume is mounted again on its next access.
-[[nodiscard]] eject_step ejectStepOf(const CM_NOTIFY_ACTION action, const PCM_NOTIFY_EVENT_DATA eventData) noexcept
-{
-	switch (action)
-	{
-	case CM_NOTIFY_ACTION_DEVICEQUERYREMOVE:
-		return eject_step::started;
-	case CM_NOTIFY_ACTION_DEVICEQUERYREMOVEFAILED:
-		return eject_step::volumeStays;
-	case CM_NOTIFY_ACTION_DEVICEREMOVEPENDING:
-	case CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE:
-		return eject_step::completed;
-	case CM_NOTIFY_ACTION_DEVICECUSTOMEVENT:
-	{
-		if (eventData == nullptr)
-			return eject_step::none;
-
-		const GUID& event = eventData->u.DeviceHandle.EventGuid;
-		if (::IsEqualGUID(event, GUID_IO_VOLUME_LOCK) || ::IsEqualGUID(event, GUID_IO_VOLUME_DISMOUNT))
-			return eject_step::started;
-		if (::IsEqualGUID(event, GUID_IO_VOLUME_LOCK_FAILED) || ::IsEqualGUID(event, GUID_IO_VOLUME_DISMOUNT_FAILED) || ::IsEqualGUID(event, GUID_IO_VOLUME_MOUNT))
-			return eject_step::volumeStays;
-		if (::IsEqualGUID(event, GUID_IO_VOLUME_UNLOCK))
-			return eject_step::completed;
-		return eject_step::none;
-	}
-	default:
-		return eject_step::none;
-	}
-}
 
 // A volume callback's lock: a walk holding the mutex lets the callbacks counted here in
 class volume_callback_lock {

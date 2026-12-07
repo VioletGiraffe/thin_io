@@ -22,7 +22,7 @@ add_executable(${TARGET_NAME}
 )
 
 if (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
-	target_sources(${TARGET_NAME} PRIVATE thin_io_testapp/test_directory_watcher.cpp)
+	target_sources(${TARGET_NAME} PRIVATE thin_io_testapp/test_directory_watcher.cpp thin_io_testapp/test_volume_eject_guard.cpp)
 endif()
 
 if (WIN32)

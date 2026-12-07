@@ -72,7 +72,7 @@ endif()
 
 # Named by mechanism, not *_linux: that glob builds macOS too
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
-	list(APPEND PLATFORM_FILES src/directory_watcher_posix.cpp src/directory_watcher_posix.hpp)
+	list(APPEND PLATFORM_FILES src/directory_watcher_posix.cpp src/directory_watcher_posix.hpp src/volume_eject_guard_posix.cpp)
 endif()
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	list(APPEND PLATFORM_FILES src/directory_watcher_inotify.cpp)
@@ -91,6 +91,7 @@ add_library(${TARGET_NAME} STATIC
 	src/filesystem_types.hpp
 	src/fs.hpp
 	src/uncached_io.hpp
+	src/volume_eject_guard.hpp
 	src/buffered_reader.cpp
 	src/directory_snapshot.cpp
 	src/filesystem_error.cpp

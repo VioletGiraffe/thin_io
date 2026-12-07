@@ -105,7 +105,7 @@ SOURCES += \
 	test_fs.cpp \
 	test_fs_links.cpp
 
-win*|linux*|mac*:SOURCES += test_directory_watcher.cpp
+win*|linux*|mac*:SOURCES += test_directory_watcher.cpp test_volume_eject_guard.cpp
 
 win*:SOURCES += \
 	test_file_win.cpp \

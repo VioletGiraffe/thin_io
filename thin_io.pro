@@ -79,7 +79,8 @@ HEADERS += \
 	src/filesystem_error.hpp \
 	src/filesystem_types.hpp \
 	src/fs.hpp \
-	src/uncached_io.hpp
+	src/uncached_io.hpp \
+	src/volume_eject_guard.hpp
 
 SOURCES += \
 	src/buffered_reader.cpp \
@@ -97,7 +98,7 @@ win*{
 # Named by mechanism, not *_linux: that glob builds macOS too
 linux*|mac* {
 	HEADERS += src/directory_watcher_posix.hpp
-	SOURCES += src/directory_watcher_posix.cpp
+	SOURCES += src/directory_watcher_posix.cpp src/volume_eject_guard_posix.cpp
 }
 linux*:SOURCES += src/directory_watcher_inotify.cpp
 mac*:SOURCES += src/directory_watcher_fsevents.cpp src/package_mac.cpp
