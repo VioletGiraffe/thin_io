@@ -343,6 +343,7 @@ struct probe_setup {
 } // namespace
 
 // A device eject sends the volume a removal query. Ejects the drive: replug it before the next run.
+// After a veto, the System event log's event 225 (Kernel-PnP) names the program that held the device.
 TEST_CASE("Windows probe: an eject request is not vetoed by the watch and ends it", "[.][removable_probe][eject_request]")
 {
 	probe_setup probe;

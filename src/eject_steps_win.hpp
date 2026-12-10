@@ -20,6 +20,8 @@ enum class eject_step : uint8_t {
 // An unlock ends the eject without telling whether it completed: a program that locks and unlocks the volume without an eject
 // looks the same, and so does an eject blocked on another volume of the disk.
 // A dismount alone has no completion event: the volume is mounted again on its next access.
+// A device eject (CM_Request_Device_Eject) sends query-remove, remove-pending and remove-complete, with no lock or unlock.
+// Windows waits up to 30 s for each notification callback, then goes on without it (measured with test_removable_win.cpp).
 [[nodiscard]] inline eject_step ejectStepOf(const CM_NOTIFY_ACTION action, const PCM_NOTIFY_EVENT_DATA eventData) noexcept
 {
 	switch (action)
