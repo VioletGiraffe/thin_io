@@ -182,6 +182,8 @@ private:
 	attributes.sparse = (nativeAttributes & FILE_ATTRIBUTE_SPARSE_FILE) != 0;
 	attributes.compressed = (nativeAttributes & FILE_ATTRIBUTE_COMPRESSED) != 0;
 	attributes.hidden = (nativeAttributes & FILE_ATTRIBUTE_HIDDEN) != 0;
+	// Not FILE_ATTRIBUTE_RECALL_ON_OPEN: it has FILE_ATTRIBUTE_EA's value, and appears only in directory listings
+	attributes.contents_not_local = (nativeAttributes & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0;
 	attributes.reparse_tag = isReparsePoint ? reparseTag : 0;
 	return attributes;
 }

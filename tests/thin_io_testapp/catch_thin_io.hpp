@@ -100,6 +100,8 @@ struct StringMaker<thin_io::entry_attributes> {
 			stream << " compressed";
 		if (attributes.hidden)
 			stream << " hidden";
+		if (attributes.contents_not_local)
+			stream << " contents_not_local";
 		if (attributes.reparse_tag != 0)
 			stream << " reparse_tag: 0x" << std::hex << attributes.reparse_tag;
 		stream << " }";

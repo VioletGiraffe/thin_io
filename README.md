@@ -92,7 +92,9 @@ Each `directory_entry` contains its basic kind and the cheaply available sparse,
 attributes. `is_link` is true for POSIX symbolic links and Windows name-surrogate reparse points (symbolic links,
 junctions). Other reparse points, such as cloud placeholders, are not links. `reparse_tag` retains the exact tag of any
 Windows reparse point and is zero otherwise. `hidden` is the operating system's flag (`FILE_ATTRIBUTE_HIDDEN`,
-`UF_HIDDEN`), never a naming convention.
+`UF_HIDDEN`), never a naming convention. `contents_not_local` marks a cloud file whose contents a read would download
+(Windows `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`, macOS `SF_DATALESS`): a locally available OneDrive file keeps its cloud reparse tag, so the
+tag alone does not tell.
 
 Size and permissions are optional, and times unset, where the enumeration does not provide them: that differs by
 platform.

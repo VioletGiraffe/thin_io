@@ -87,6 +87,9 @@ struct entry_attributes {
 	bool sparse : 1 = false;
 	bool compressed : 1 = false;
 	bool hidden : 1 = false; // Windows FILE_ATTRIBUTE_HIDDEN, or UF_HIDDEN where the platform has it; never inferred from the name.
+	// A cloud file whose contents are not on this machine: reading them downloads them.
+	// Windows FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS; macOS SF_DATALESS.
+	bool contents_not_local : 1 = false;
 	uint32_t reparse_tag = 0; // Any Windows reparse point, link or not, such as a cloud placeholder; zero otherwise.
 
 	[[nodiscard]] bool operator==(const entry_attributes&) const noexcept = default;

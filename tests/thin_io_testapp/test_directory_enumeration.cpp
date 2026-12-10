@@ -143,6 +143,7 @@ TEST_CASE("list_directory returns one directory level with native attributes and
 	REQUIRE(regular->permissions);
 	CHECK_FALSE(regular->permissions->hidden);
 	CHECK_FALSE(regular->attributes.hidden);
+	CHECK_FALSE(regular->attributes.contents_not_local); // No test makes a cloud placeholder
 	CHECK(hidden->attributes.hidden);
 	REQUIRE(hidden->permissions);
 	CHECK(hidden->permissions->hidden);

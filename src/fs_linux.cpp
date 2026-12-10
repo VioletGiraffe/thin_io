@@ -201,6 +201,9 @@ template<class Inode>
 #ifdef UF_HIDDEN
 	attributes.hidden = (info.st_flags & UF_HIDDEN) != 0;
 #endif
+#ifdef SF_DATALESS
+	attributes.contents_not_local = (info.st_flags & SF_DATALESS) != 0;
+#endif
 	return attributes;
 }
 
