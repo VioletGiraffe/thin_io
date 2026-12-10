@@ -6,7 +6,7 @@
 
 using namespace thin_io;
 
-// No test ejects a volume: only the accesses outside an eject are covered
+// Only the accesses outside an eject: ejects and locks need removable hardware, see test_removable_win.cpp
 TEST_CASE("volume_eject_guard: accesses begin while no eject is under way", "[volume_eject_guard]")
 {
 	native_string path;

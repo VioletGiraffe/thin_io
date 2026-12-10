@@ -57,7 +57,7 @@ DWORD CALLBACK onVolumeEvent(HCMNOTIFICATION, PVOID context, CM_NOTIFY_ACTION ac
 			guard.volume = ejecting;
 		guard.accessEnded.wait(lock, [&guard] { return guard.accesses == 0; });
 		break;
-	case eject_step::volumeStays:
+	case eject_step::ended:
 		if (guard.volume == ejecting)
 			guard.volume = open;
 		break;

@@ -183,9 +183,9 @@ struct directory_watcher::impl {
 	// Where an eject of a watched volume stands
 	enum class volume_state : uint8_t {
 		open,          // No eject under way
-		paused,        // An eject or a dismount started: the handles on the volume are closed until the volume stays or goes
-		resumePending, // The volume stays: the next drain() opens the handles again
-		released       // The eject completed: closed for good. Links only: the root's watch stops instead.
+		paused,        // An eject or a dismount started: the handles on the volume are closed until it ends
+		resumePending, // The eject ended: the next drain() opens the handles again, and finds the volume gone if the eject completed
+		released       // The device was removed: closed for good. Links only: the root's watch stops instead.
 	};
 
 	// A followed directory link: its target's subtree, read through its own handle and reported under the link's path
@@ -208,9 +208,9 @@ struct directory_watcher::impl {
 	[[nodiscard]] bool watchRootParent();
 	// Requires the mutex. Closes every handle until the eject of the root's volume fails or completes.
 	void pauseForRootVolumeEject() noexcept;
-	// Once the paused root's volume stays: watches as arm() does, and reports an overflow for the whole tree
+	// Once the eject of the paused root's volume ended: watches as arm() does, and reports an overflow for the whole tree
 	void resumeRoot(std::vector<watch_event>* events, bool& any);
-	// Once the paused link's target volume stays. False when the target is gone: the caller unfollows the link.
+	// Once the eject of the paused link's target volume ended. False when the target is gone: the caller unfollows the link.
 	[[nodiscard]] bool resumeLink(link_watch& link, std::vector<watch_event>* events, bool& any);
 	void appendRecords(const read_slot& slot, std::wstring_view prefix, std::vector<watch_event>& events) const;
 	void appendUnlessExcluded(watch_event event, std::vector<watch_event>& events) const;
@@ -306,7 +306,7 @@ DWORD CALLBACK onVolumeEvent(HCMNOTIFICATION, PVOID context, CM_NOTIFY_ACTION ac
 	case eject_step::started:
 		watcher.pauseForRootVolumeEject();
 		break;
-	case eject_step::volumeStays:
+	case eject_step::ended:
 		if (watcher.rootVolume == paused)
 		{
 			watcher.rootVolume = resumePending;
@@ -339,7 +339,7 @@ DWORD CALLBACK onLinkVolumeEvent(HCMNOTIFICATION, PVOID context, CM_NOTIFY_ACTIO
 		if (followed->targetId.filesystem != link.targetId.filesystem || followed->targetVolume == released)
 			continue;
 
-		if (step == eject_step::volumeStays)
+		if (step == eject_step::ended)
 		{
 			if (followed->targetVolume == paused)
 				followed->targetVolume = resumePending;
@@ -349,7 +349,7 @@ DWORD CALLBACK onLinkVolumeEvent(HCMNOTIFICATION, PVOID context, CM_NOTIFY_ACTIO
 		watcher.closeSlot(followed->slot);
 		followed->targetVolume = step == eject_step::started ? paused : released;
 	}
-	if (step != eject_step::volumeStays)
+	if (step != eject_step::ended)
 		watcher.linkVolumeEjecting = true;
 	watcher.signalIfPending();
 
@@ -508,7 +508,7 @@ std::optional<watch_event> directory_watcher::impl::drain(std::vector<watch_even
 				updateFollowedLinks(received);
 		}
 
-		// Paused during a walk: a refresh now would touch the volume. The resume reports an overflow, or the completed eject stops the watch.
+		// Paused during a walk: a refresh now would touch the volume. The resume reports an overflow, or stops the watch when the volume is gone.
 		if (rootVolume != volume_state::open)
 		{
 			received.clear();

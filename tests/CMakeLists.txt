@@ -28,6 +28,7 @@ endif()
 if (WIN32)
 	target_sources(${TARGET_NAME} PRIVATE
 		thin_io_testapp/test_file_win.cpp
+		thin_io_testapp/test_removable_win.cpp
 		thin_io_testapp/test_windows_path.cpp
 	)
 endif()

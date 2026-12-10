@@ -32,7 +32,7 @@ enum class watch_event_kind : uint8_t {
 enum class stop_reason : uint8_t {
 	root_lost,       // The root path no longer resolves to the watched directory: the root was deleted, or the root or an ancestor moved.
 	root_replaced,   // The root path resolves to a different directory.
-	volume_released, // release() was called, or the volume was ejected, unmounted or removed.
+	volume_released, // release() was called, or the volume was ejected, unmounted or removed. Windows: a completed eject reports root_lost instead.
 	failed           // Placing a watch or reading events failed; see error.
 };
 
@@ -66,7 +66,7 @@ struct watch_options {
 	// A followed link whose target is lost is followed no more, and the coverage turns partial:
 	// - a deleted or moved target reports an overflow at the link's path;
 	// - a target whose volume goes away reports nothing, so that nothing touches the volume during an eject.
-	// Windows: an eject of the target's volume that another program blocks reports an overflow at the link's path instead.
+	// Windows: an eject of the target's volume reports an overflow at the link's path instead, once the eject fails or completes.
 	// Windows does not notice a target moving, nor does Linux a target moving with one of its ancestors.
 	bool follow_directory_links = false;
 	// Relative to the root. Nothing under them is reported or, on Linux, watched; nor is their own modification.
@@ -93,10 +93,11 @@ struct discarded_events {
 // Windows network share: so may a change made elsewhere just after watch() returns, which can be before the server has the request.
 // macOS: a change made shortly before watch() may be reported too: FSEvents can deliver it after the stream starts.
 // After the stopped event, no further events arrive and the watcher never re-arms itself: the caller re-arms by path.
-// Windows: the watch closes its handles while its volume's eject or dismount is under way. An eject that another program blocks,
-// or a dismounted volume mounted again, reports an overflow at the root, or ends the watch when the root cannot be watched again:
-// with root_replaced also for a root that has no file identity to compare, such as an exFAT drive's root.
-// Windows: an eject blocked on another volume of the same disk stops the watch with volume_released, as a completed one does.
+// Windows: the watch closes its handles while its volume's eject or dismount is under way. Once the eject fails or completes,
+// or the dismounted volume is mounted again, the watch reports an overflow at the root, or ends when the root cannot be watched again:
+// with root_lost after a completed eject, and with root_replaced also for a root that has no file identity to compare, such as an exFAT drive's root.
+// Windows: the volume's unlock ends both a failed and a completed eject, and may come before the device's removal is done.
+// Windows: a lock of the watched volume from a thread that created the watch or read its events is refused after about 60 s.
 // A directory that appears is reported as created. Its entries may be reported too, one made as the directory appears
 // possibly twice: a caller that needs them lists the directory.
 // Windows: the root's parent and every further ancestor cannot be renamed while the watch is held, nor can a followed

@@ -192,8 +192,8 @@ changed in metadata alone, and renamed, with paths relative to the root. Impleme
 - A deleted, moved or replaced root ends the watch with a `stopped` event and its reason. The watcher never re-arms
   itself: the caller watches the path again.
 - An open watch never blocks an eject: it closes its handles when the eject starts, and reports `stopped` once the volume
-  is ejected, unmounted or removed. On Windows, an eject that another program blocks, or a dismounted volume mounted
-  again, reports an overflow instead.
+  is ejected, unmounted or removed. On Windows the volume's unlock ends a failed and a completed eject alike: the watch
+  then watches the root again, and reports an overflow, or `stopped` when the volume is gone.
 - `coverage()` is `partial` where notifications may miss changes, such as a Linux or macOS network volume, which
   reports only this machine's changes; `directory_watcher.hpp` lists every case. A Windows network share is `complete`:
   its server reports every client's changes. A caller that must not miss changes polls a `partial` watch with
@@ -202,7 +202,7 @@ changed in metadata alone, and renamed, with paths relative to the root. Impleme
   entry was added, removed or renamed, or changed in size, modification time, attributes or permissions.
 - A poll's listing can block an eject on Windows when the eject's lock lands during it. A listing under a
   `volume_eject_guard` access keeps out of the eject's way: the eject waits for the access, and no access begins until
-  another program blocks the eject, nor ever after a completed one. Where the guard cannot register for the volume's
+  the eject fails or completes, nor ever after the device's removal. Where the guard cannot register for the volume's
   device notifications, every access begins.
 - `watch_options::follow_directory_links` watches the subtrees that directory links under the root point to, with the
   cycle rule of a directory scan. No notification API follows links, so each followed link costs what a root does:

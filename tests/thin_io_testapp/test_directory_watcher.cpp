@@ -450,7 +450,8 @@ TEST_CASE("Windows: the watched root's parent and grandparent cannot be renamed"
 
 // Manual: needs removable hardware. Run it alone with THIN_IO_REMOVABLE_DIRECTORY naming a directory on the drive,
 // from a working directory elsewhere, then eject or pull out the drive within two minutes.
-TEST_CASE("Windows: removing the drive stops the watch with volume_released", "[.][watcher][removable]")
+// A completed eject reports root_lost, or volume_released where the device's removal is reported first.
+TEST_CASE("Windows: ejecting or removing the drive stops the watch", "[.][watcher][removable]")
 {
 	const char* const directory = std::getenv("THIN_IO_REMOVABLE_DIRECTORY");
 	REQUIRE(directory != nullptr);
@@ -476,7 +477,7 @@ TEST_CASE("Windows: removing the drive stops the watch with volume_released", "[
 	REQUIRE(stop);
 	std::cerr << "Stopped after " << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count()
 		<< " ms, reason " << static_cast<int>(stop->reason) << ", error " << stop->error.native_code << std::endl;
-	CHECK(stop->reason == stop_reason::volume_released);
+	CHECK((stop->reason == stop_reason::volume_released || stop->reason == stop_reason::root_lost));
 }
 #endif
 

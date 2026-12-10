@@ -8,10 +8,8 @@
 namespace thin_io {
 
 // Keeps a program's own accesses to a removable volume out of the way of the volume's eject.
-// Windows: an eject waits for the accesses in progress, and no access begins until another program blocks the eject; after a
-// completed eject none ever does. The guard itself holds no handle on the volume.
-// Windows: a program that locks and unlocks the volume without an eject looks like a completed one, and so does an eject
-// blocked on another volume of the same disk.
+// Windows: an eject waits for the accesses in progress, and no access begins until the eject fails or completes; after the
+// device's removal none ever does. The guard itself holds no handle on the volume.
 // Elsewhere, and where the volume's device notifications cannot be registered, such as on a network share, every access begins.
 class volume_eject_guard {
 public:
@@ -42,7 +40,7 @@ public:
 	// Must not run on a thread holding an access: waits for a volume notification callback in progress, which waits for the accesses.
 	~volume_eject_guard();
 
-	// Empty while an eject is under way, and after one completed. Thread-safe.
+	// Empty while an eject is under way, and after the device's removal. Thread-safe.
 	[[nodiscard]] std::optional<access> begin_access();
 
 private:

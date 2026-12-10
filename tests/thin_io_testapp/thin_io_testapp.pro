@@ -109,6 +109,7 @@ win*|linux*|mac*:SOURCES += test_directory_watcher.cpp test_volume_eject_guard.c
 
 win*:SOURCES += \
 	test_file_win.cpp \
+	test_removable_win.cpp \
 	test_windows_path.cpp
 
 mac*:SOURCES += test_package_mac.cpp
