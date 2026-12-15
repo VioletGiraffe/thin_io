@@ -34,9 +34,10 @@ public:
 
 	// Opens an existing file for reading, at position 0. The current file is closed first, even when this open fails.
 	// Allocates the windows if there are none yet: may throw std::bad_alloc
-	bool open(const char* path);
+	// cacheMode must not be NoOsCaching: reads are not aligned for unbuffered I/O
+	bool open(const char* path, file::sys_cache_mode cacheMode = file::sys_cache_mode::CachingEnabled);
 #ifdef _WIN32
-	bool open(const wchar_t* path);
+	bool open(const wchar_t* path, file::sys_cache_mode cacheMode = file::sys_cache_mode::CachingEnabled);
 #endif
 	void close() noexcept;
 

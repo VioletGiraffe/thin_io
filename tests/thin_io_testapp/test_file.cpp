@@ -800,19 +800,20 @@ TEST_CASE("uncached_io - transfer sizes and buffer alignment", "[file]")
 }
 
 // The sizes are unaligned so that the round-trip fails if the mode opens the file unbuffered
-TEST_CASE("SequentialCaching - unaligned cached round-trip", "[file]")
+TEST_CASE("Caching hint modes - unaligned cached round-trip", "[file]")
 {
 	static constexpr const char testFilePath[] = "test.file";
 	static constexpr const char testString[] = "The quick brown fox jumps over the lazy dog";
+	const file::sys_cache_mode cacheMode = GENERATE(file::sys_cache_mode::SequentialCaching, file::sys_cache_mode::RandomAccessCaching);
 	file::delete_file(testFilePath);
 
 	file f;
-	REQUIRE(f.open(testFilePath, file::access_mode::Write, file::sys_cache_mode::SequentialCaching));
+	REQUIRE(f.open(testFilePath, file::access_mode::Write, cacheMode));
 	REQUIRE(f.write(testString, sizeof(testString)) == sizeof(testString));
 	REQUIRE(f.close());
 
 	char readBuffer[sizeof(testString)]{};
-	REQUIRE(f.open(testFilePath, file::access_mode::Read, file::sys_cache_mode::SequentialCaching));
+	REQUIRE(f.open(testFilePath, file::access_mode::Read, cacheMode));
 	REQUIRE(f.read(readBuffer, sizeof(readBuffer)) == sizeof(testString));
 	CHECK(::memcmp(testString, readBuffer, sizeof(testString)) == 0);
 	REQUIRE(f.close());

@@ -94,9 +94,11 @@ bool file_impl::open(const char* path, const access_mode accessMode, const open_
 	_fd = ::open(path, flags, permissions);
 
 #ifdef __linux__
-	// The result is ignored: a failed hint leaves an ordinary cached open
+	// The results are ignored: a failed hint leaves an ordinary cached open
 	if (cacheMode == sys_cache_mode::SequentialCaching && is_open())
 		(void)::posix_fadvise(_fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+	else if (cacheMode == sys_cache_mode::RandomAccessCaching && is_open())
+		(void)::posix_fadvise(_fd, 0, 0, POSIX_FADV_RANDOM);
 #endif
 
 #ifdef __APPLE__
@@ -105,6 +107,8 @@ bool file_impl::open(const char* path, const access_mode accessMode, const open_
 		fcntl(_fd, F_NOCACHE, 1);
 		fcntl(_fd, F_RDAHEAD, 0);
 	}
+	else if (cacheMode == sys_cache_mode::RandomAccessCaching && is_open())
+		fcntl(_fd, F_RDAHEAD, 0);
 #endif
 
 	return is_open();

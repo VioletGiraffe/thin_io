@@ -67,6 +67,8 @@ static_assert(sizeof(file_impl) == sizeof(HANDLE) + sizeof(std::vector<int>)); /
 		return FILE_FLAG_NO_BUFFERING;
 	case file_constants::sys_cache_mode::SequentialCaching:
 		return FILE_FLAG_SEQUENTIAL_SCAN;
+	case file_constants::sys_cache_mode::RandomAccessCaching:
+		return FILE_FLAG_RANDOM_ACCESS;
 	}
 
 	return FILE_ATTRIBUTE_NORMAL;

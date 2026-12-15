@@ -35,19 +35,21 @@ buffered_reader& buffered_reader::operator=(buffered_reader&& other) noexcept
 	return *this;
 }
 
-bool buffered_reader::open(const char* path)
+bool buffered_reader::open(const char* path, const file::sys_cache_mode cacheMode)
 {
+	assert(cacheMode != file::sys_cache_mode::NoOsCaching);
 	close();
 	allocate_windows_if_missing();
-	return _file.open(path, file::access_mode::Read);
+	return _file.open(path, file::access_mode::Read, cacheMode);
 }
 
 #ifdef _WIN32
-bool buffered_reader::open(const wchar_t* path)
+bool buffered_reader::open(const wchar_t* path, const file::sys_cache_mode cacheMode)
 {
+	assert(cacheMode != file::sys_cache_mode::NoOsCaching);
 	close();
 	allocate_windows_if_missing();
-	return _file.open(path, file::access_mode::Read);
+	return _file.open(path, file::access_mode::Read, cacheMode);
 }
 #endif
 

@@ -18,8 +18,11 @@ struct file_constants {
 	// write access. Existing contents are preserved by OpenExisting, OpenOrCreate, and a failed CreateNew.
 	enum class open_disposition {OpenExisting, OpenOrCreate, CreateNew, CreateOrTruncate};
 	// SequentialCaching is CachingEnabled with a hint for a front-to-back read: FILE_FLAG_SEQUENTIAL_SCAN on Windows,
-	// POSIX_FADV_SEQUENTIAL on Linux. Elsewhere it is plain CachingEnabled.
-	enum class sys_cache_mode {CachingEnabled = 0, NoOsCaching = 1, SequentialCaching = 2};
+	// POSIX_FADV_SEQUENTIAL on Linux.
+	// RandomAccessCaching is CachingEnabled with a hint against read-ahead, for scattered reads: FILE_FLAG_RANDOM_ACCESS on
+	// Windows, POSIX_FADV_RANDOM on Linux, F_RDAHEAD off on macOS.
+	// On a platform not listed for it, either mode is plain CachingEnabled.
+	enum class sys_cache_mode {CachingEnabled = 0, NoOsCaching = 1, SequentialCaching = 2, RandomAccessCaching = 3};
 	// Sharing is enforced only on Windows; POSIX opens ignore it. Default resolves per access mode: writable opens
 	// allow concurrent readers, and read-only opens additionally tolerate concurrent writers, so that a file already
 	// open for writing elsewhere can still be read, and allow deleting and renaming the file, as POSIX does.
