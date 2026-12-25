@@ -2,8 +2,12 @@
 
 // Every test includes Catch through this header: a StringMaker must be visible in every file that prints its type.
 
+#include "compiler/compiler_warnings_control.h" // cpp-template-utils
+
+DISABLE_COMPILER_WARNINGS
 #define CATCH_CONFIG_ENABLE_OPTIONAL_STRINGMAKER
 #include "3rdparty/catch2/catch.hpp" // cpp-template-utils
+RESTORE_COMPILER_WARNINGS
 
 #include "filesystem_error.hpp"
 #include "filesystem_types.hpp"
