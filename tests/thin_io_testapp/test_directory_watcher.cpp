@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <iterator>
@@ -919,6 +920,59 @@ TEST_CASE("A directory_watcher not following links reports nothing in a link's t
 }
 
 #ifdef __linux__
+// Includes the watches on the root's ancestors
+[[nodiscard]] static int inotifyWatchCount(const directory_watcher& watcher)
+{
+	std::ifstream descriptorInfo{ "/proc/self/fdinfo/" + std::to_string(watcher.wait_handle()) };
+	REQUIRE(descriptorInfo.is_open());
+	int count = 0;
+	for (std::string line; std::getline(descriptorInfo, line);)
+		count += line.starts_with("inotify ") ? 1 : 0;
+	return count;
+}
+
+TEST_CASE("Linux: only the directories entering or leaving the excluded list lose or regain their watches", "[watcher]")
+{
+	scratch_tree tree{ "watcher-excluded-watches" };
+	for (const char* const directory : { "a", "a/below", "b", "b/below", "c" })
+		REQUIRE(create_directory(tree.path(directory).c_str()));
+	directory_watcher watcher = watchTree(tree.root(), { .excluded_directories = { "a" } });
+	const int withoutA = inotifyWatchCount(watcher);
+
+	watcher.set_excluded_directories({ "a", "b" });
+	CHECK(inotifyWatchCount(watcher) == withoutA - 2);
+
+	watcher.set_excluded_directories({ "b" });
+	CHECK(inotifyWatchCount(watcher) == withoutA);
+	writeFile(tree.path("a/below/visible.txt"), "x");
+	writeFile(tree.path("b/below/hidden.txt"), "x");
+	const auto events = readThroughMarker(watcher, tree, "c/marker");
+	INFO(describe(events));
+	CHECK(hasEvent(events, watch_event_kind::created, "a/below/visible.txt"));
+	CHECK_FALSE(hasEventUnder(events, "b"));
+
+	// The root itself cannot be excluded
+	watcher.set_excluded_directories({ "" });
+	CHECK(inotifyWatchCount(watcher) == withoutA + 2);
+	(void)readThroughMarker(watcher, tree, "marker");
+}
+
+TEST_CASE("Linux: a directory renamed into place loses its watches under the excluded directories", "[watcher]")
+{
+	scratch_tree tree{ "watcher-excluded-renamed" };
+	for (const char* const directory : { "old", "old/skip", "old/skip/below", "old/kept" })
+		REQUIRE(create_directory(tree.path(directory).c_str()));
+	directory_watcher watcher = watchTree(tree.root(), { .excluded_directories = { "new/skip" } });
+	const int beforeRename = inotifyWatchCount(watcher);
+
+	REQUIRE(rename_entry(tree.path("old").c_str(), tree.path("new").c_str(), existing_destination::fail));
+	(void)readUntilEvent(watcher, watch_event_kind::renamed, "new");
+	CHECK(inotifyWatchCount(watcher) == beforeRename - 2);
+
+	writeFile(tree.path("new/kept/visible.txt"), "x");
+	(void)readUntilEvent(watcher, watch_event_kind::created, "new/kept/visible.txt");
+}
+
 TEST_CASE("Linux: a directory that cannot be watched makes the coverage partial", "[watcher]")
 {
 	if (test_volume::permissionBitsUnsupported())

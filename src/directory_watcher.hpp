@@ -70,6 +70,8 @@ struct watch_options {
 	// Windows does not notice a target moving, nor does Linux a target moving with one of its ancestors.
 	bool follow_directory_links = false;
 	// Relative to the root. Nothing under them is reported or, on Linux, watched; nor is their own modification.
+	// Linux: when a directory above an excluded one is renamed, the excluded one stays unwatched at its new path, which is not on the list.
+	// Changes in it go unreported: a caller that needs them makes a new watch.
 	std::vector<native_string> excluded_directories;
 	double coalescing_latency_seconds = 0.05; // FSEvents only.
 	// Must outlive the watcher. Setting it, from any thread, ends a walk at the next directory or link, and the coverage turns partial.

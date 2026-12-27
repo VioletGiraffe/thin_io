@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -47,6 +48,15 @@ constexpr uint32_t selfMask = IN_DELETE_SELF | IN_MOVE_SELF;
 	}
 }
 
+// The directories that list has and otherList does not
+[[nodiscard]] std::vector<native_string> directoriesOnlyIn(const std::vector<native_string>& list, const std::vector<native_string>& otherList)
+{
+	const std::unordered_set<std::string_view> others{ otherList.begin(), otherList.end() };
+	std::vector<native_string> onlyInList;
+	std::ranges::copy_if(list, std::back_inserter(onlyInList), [&others](const native_string& directory) { return !others.contains(directory); });
+	return onlyInList;
+}
+
 } // namespace
 
 struct directory_watcher::impl {
@@ -68,6 +78,11 @@ struct directory_watcher::impl {
 	// Places a watch on a directory under the root, and on the directories under it. events: the entries found, as created.
 	[[nodiscard]] filesystem_result<void> watchSubtree(const std::string& relativeDirectory, std::vector<watch_event>* events);
 	void unwatchSubtree(std::string_view relativeDirectory) noexcept;
+	// In one scan of the watches
+	void unwatchSubtrees(const std::vector<native_string>& relativeDirectories) noexcept;
+	// unwanted: whether to drop the watches of a path. Must be false for the root's own path, the empty one.
+	template <typename Predicate>
+	void unwatchPathsIf(const Predicate& unwanted) noexcept;
 	void moveWatchedPaths(std::string_view from, std::string_view to);
 	// A non-directory entry appeared at relativePath
 	void followIfDirectoryLink(const std::string& relativePath, std::vector<watch_event>* events);
@@ -261,10 +276,22 @@ filesystem_result<void> directory_watcher::impl::watchSubtree(const std::string&
 
 void directory_watcher::impl::unwatchSubtree(const std::string_view relativeDirectory) noexcept
 {
-	std::erase_if(followedLinks, [relativeDirectory](const std::string& link) { return isSameOrUnder(link, relativeDirectory); });
-	// The root's own path is never under relativeDirectory; a link to one of its ancestors can add more
+	unwatchPathsIf([relativeDirectory](const std::string& path) { return isSameOrUnder(path, relativeDirectory); });
+}
+
+void directory_watcher::impl::unwatchSubtrees(const std::vector<native_string>& relativeDirectories) noexcept
+{
+	if (!relativeDirectories.empty())
+		unwatchPathsIf([&relativeDirectories](const std::string& path) { return isExcluded(path, relativeDirectories); });
+}
+
+template <typename Predicate>
+void directory_watcher::impl::unwatchPathsIf(const Predicate& unwanted) noexcept
+{
+	std::erase_if(followedLinks, unwanted);
 	std::erase_if(treeWatches, [&](auto& watched) {
-		std::erase_if(watched.second, [relativeDirectory](const std::string& path) { return isSameOrUnder(path, relativeDirectory); });
+		std::erase_if(watched.second, unwanted);
+		// The root can have more paths, through a link to one of its ancestors
 		if (!watched.second.empty() || watched.first == rootWatch)
 			return false;
 
@@ -510,7 +537,14 @@ void directory_watcher::impl::processTreeEvent(const inotify_event& nativeEvent,
 					stopWatch(stop_reason::failed, placed.error());
 			}
 			else
+			{
+				// The watches moved along with the directory can now be under an excluded one
+				std::vector<native_string> excludedUnderPath;
+				std::ranges::copy_if(excludedDirectories, std::back_inserter(excludedUnderPath),
+					[&path](const native_string& excluded) { return isSameOrUnder(excluded, path); });
+				unwatchSubtrees(excludedUnderPath);
 				refollowLinksUnder(path);
+			}
 		}
 		else
 		{
@@ -684,10 +718,10 @@ void directory_watcher::set_excluded_directories(std::vector<native_string> dire
 	if (!watcher.recursive)
 		return;
 
-	for (const native_string& directory : watcher.excludedDirectories)
-		watcher.unwatchSubtree(directory);
+	// Nothing is watched under a directory that was on the list already
+	watcher.unwatchSubtrees(directoriesOnlyIn(watcher.excludedDirectories, previous));
 	// A directory leaving the list gets its watches back, and reports nothing for what it already holds.
-	for (const native_string& directory : previous)
+	for (const native_string& directory : directoriesOnlyIn(previous, watcher.excludedDirectories))
 	{
 		if (directory.empty() || isExcluded(directory, watcher.excludedDirectories))
 			continue;
