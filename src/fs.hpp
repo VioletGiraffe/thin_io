@@ -98,7 +98,8 @@ namespace thin_io {
 //   Windows: another name of the source itself, such as a case respelling or a hard link, does not count as existing.
 //   POSIX: ENOSYS on a platform without such a call; a filesystem that lacks it reports EINVAL or ENOTSUP.
 // existing_destination::replace - atomically replaces a file or a link at destination.
-//   Windows: never replaces a directory.
+//   Windows: never replaces a directory. Replaces an open file if all its handles allow deletion and the filesystem supports
+//   that, as NTFS does on Windows 10 and later; the handles keep the replaced file.
 //   POSIX: a directory also replaces an empty directory.
 [[nodiscard]] filesystem_result<void> rename_entry(const char* source, const char* destination, existing_destination ifDestinationExists) noexcept;
 #ifdef _WIN32

@@ -12,9 +12,11 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <exception>
 #include <functional>
 #include <memory>
+#include <new>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -446,6 +448,34 @@ template <class Character>
 	return {};
 }
 
+// Replaces a file that is open, if all its handles allow deletion. They keep the replaced file.
+// Not in every version of Windows, and not on every filesystem.
+[[nodiscard]] bool replaceOpenFile(const windows_path_buffer& source, const windows_path_buffer& destination) noexcept
+{
+	// This rename would also replace an empty directory, or a link to a directory
+	const DWORD destinationAttributes = ::GetFileAttributesW(destination.c_str());
+	if (destinationAttributes == INVALID_FILE_ATTRIBUTES || (destinationAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+		return false;
+
+	const HANDLE nativeHandle = ::CreateFileW(source.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+		nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+	if (nativeHandle == INVALID_HANDLE_VALUE)
+		return false;
+	const file_handle handle{nativeHandle};
+
+	const size_t nameSize = destination.length() * sizeof(wchar_t);
+	const size_t infoSize = sizeof(FILE_RENAME_INFO) + nameSize; // FileName has room for the terminator
+	const std::unique_ptr<std::byte[]> buffer{ new (std::nothrow) std::byte[infoSize]{} };
+	if (!buffer)
+		return false;
+
+	auto* const info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.get());
+	info->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+	info->FileNameLength = static_cast<DWORD>(nameSize);
+	std::memcpy(info->FileName, destination.c_str(), nameSize);
+	return ::SetFileInformationByHandle(nativeHandle, FileRenameInfoEx, info, static_cast<DWORD>(infoSize)) != 0;
+}
+
 template <class Character>
 [[nodiscard]] filesystem_result<void> renameEntry(const Character* source, const Character* destination, const existing_destination ifDestinationExists) noexcept
 {
@@ -469,9 +499,14 @@ template <class Character>
 		return std::unexpected{filesystem_error{ .native_code = destinationPath.error_code() }};
 
 	// No MOVEFILE_COPY_ALLOWED: another volume fails with ERROR_NOT_SAME_DEVICE.
-	if (::MoveFileExW(sourcePath.c_str(), destinationPath.c_str(), flags) == 0)
-		return std::unexpected{capture_last_filesystem_error()};
-	return {};
+	if (::MoveFileExW(sourcePath.c_str(), destinationPath.c_str(), flags) != 0)
+		return {};
+
+	const filesystem_error error = capture_last_filesystem_error();
+	// MoveFileEx refuses to replace an open file with this error, among other reasons
+	if (error.native_code == ERROR_ACCESS_DENIED && ifDestinationExists == existing_destination::replace && replaceOpenFile(sourcePath, destinationPath))
+		return {};
+	return std::unexpected{error};
 }
 
 struct CopyProgress {

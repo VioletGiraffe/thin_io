@@ -1,5 +1,8 @@
 #include "catch_thin_io.hpp"
 #include "test_volume.hpp"
+#ifdef _WIN32
+#include "test_reparse_win.hpp"
+#endif
 
 #include "file.hpp" // file::error_code
 #include "fs.hpp"
@@ -728,5 +731,105 @@ TEST_CASE("POSIX rename_entry renames a symbolic link and leaves its target", "[
 
 	REQUIRE(::unlink(renamedLinkPath) == 0);
 	REQUIRE(removeDirectory(targetPath));
+}
+#else
+static void writeFile(const wchar_t* const path, const std::string_view contents)
+{
+	file written;
+	REQUIRE(written.open(path, file::access_mode::Write));
+	REQUIRE(written.write(contents.data(), contents.size()) == contents.size());
+	REQUIRE(written.close());
+}
+
+static std::string readOpenFile(file& opened)
+{
+	char buffer[32];
+	const auto size = opened.pread(buffer, sizeof(buffer), 0);
+	REQUIRE(size);
+	return { buffer, static_cast<size_t>(*size) };
+}
+
+static std::string readFile(const wchar_t* const path)
+{
+	file opened;
+	REQUIRE(opened.open(path, file::access_mode::Read));
+	return readOpenFile(opened);
+}
+
+TEST_CASE("Windows rename_entry replaces an open file whose handles allow deletion", "[fs][rename][windows]")
+{
+	static constexpr wchar_t sourcePath[] = L"rename-entry-source.file";
+	static constexpr wchar_t destinationPath[] = L"rename-entry-open.file";
+	(void)remove_entry(sourcePath);
+	(void)remove_entry(destinationPath);
+	writeFile(sourcePath, "new");
+	writeFile(destinationPath, "old");
+
+	using sharing = file::sharing_mode;
+	const bool allowsDeletion = GENERATE(true, false);
+	const bool readOnly = GENERATE(false, true);
+	file holder;
+	REQUIRE(holder.open(destinationPath, file::access_mode::Read, file::sys_cache_mode::CachingEnabled, allowsDeletion ? sharing::Default : sharing::ShareRead | sharing::ShareWrite));
+	REQUIRE(set_permissions(destinationPath, { .read_only = readOnly }, link_behavior::do_not_follow));
+
+	const auto replaced = rename_entry(sourcePath, destinationPath, existing_destination::replace);
+	if (allowsDeletion && !readOnly && !test_volume::isFatFamily())
+	{
+		REQUIRE(replaced);
+		CHECK(readFile(destinationPath) == "new");
+		CHECK_FALSE(get_entry_status(sourcePath, link_behavior::do_not_follow));
+	}
+	else
+	{
+		REQUIRE_FALSE(replaced);
+		if (!test_volume::isFatFamily())
+			CHECK(replaced.error().native_code == ERROR_ACCESS_DENIED);
+		CHECK(readFile(destinationPath) == "old");
+		CHECK(readFile(sourcePath) == "new");
+	}
+	CHECK(readOpenFile(holder) == "old");
+
+	REQUIRE(holder.close());
+	REQUIRE(set_permissions(destinationPath, { .read_only = false }, link_behavior::do_not_follow));
+	REQUIRE(remove_entry(destinationPath));
+	(void)remove_entry(sourcePath);
+}
+
+TEST_CASE("Windows rename_entry replaces neither a directory nor a link to one", "[fs][rename][windows]")
+{
+	static constexpr wchar_t filePath[] = L"rename-entry-source.file";
+	static constexpr wchar_t directoryPath[] = L"rename-entry-source.dir";
+	static constexpr wchar_t occupiedPath[] = L"rename-entry-occupied.dir";
+	static constexpr wchar_t targetPath[] = L"rename-entry-target.dir";
+	const bool occupiedIsLink = GENERATE(false, true);
+	if (occupiedIsLink && test_volume::linksUnsupported())
+		return;
+
+	for (const wchar_t* const path : { filePath, directoryPath, occupiedPath, targetPath })
+		(void)remove_entry(path);
+	writeFile(filePath, "contents");
+	REQUIRE(createDirectory(directoryPath));
+
+	if (occupiedIsLink)
+	{
+		REQUIRE(createDirectory(targetPath));
+		REQUIRE(createJunction(occupiedPath, targetPath));
+	}
+	else
+		REQUIRE(createDirectory(occupiedPath));
+
+	CHECK_FALSE(rename_entry(filePath, occupiedPath, existing_destination::replace));
+	CHECK_FALSE(rename_entry(directoryPath, occupiedPath, existing_destination::replace));
+	const auto occupied = get_entry_status(occupiedPath, link_behavior::do_not_follow);
+	REQUIRE(occupied);
+	CHECK(occupied->attributes.kind == entry_kind::directory);
+	CHECK(occupied->attributes.is_link == occupiedIsLink);
+	CHECK(readFile(filePath) == "contents");
+	CHECK(get_entry_status(directoryPath, link_behavior::do_not_follow));
+
+	REQUIRE(remove_entry(filePath));
+	REQUIRE(remove_entry(directoryPath));
+	REQUIRE(remove_entry(occupiedPath));
+	(void)remove_entry(targetPath);
 }
 #endif

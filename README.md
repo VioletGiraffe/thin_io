@@ -143,8 +143,9 @@ and hard-link count.
 
 `create_directory()` creates one directory, and `rename_entry()` renames one entry within a filesystem, never copying.
 `rename_entry()` takes an explicit `existing_destination`: `fail` is the platform's atomic exclusive rename, and
-`replace` atomically replaces a file or a link. Where a platform or filesystem has no exclusive rename, `fail` reports
-that as an error and leaves the fallback to the caller.
+`replace` atomically replaces a file or a link. On Windows, `replace` also replaces an open file, where the filesystem
+supports that and every handle to the file allows deletion, as `file` does for reading. Where a platform or filesystem
+has no exclusive rename, `fail` reports that as an error and leaves the fallback to the caller.
 
 `copy_file()` is Windows-only: `CopyFileEx` to a new file, cached or uncached, with a progress callback that can cancel it.
 So are the alternate data streams: `file` lists the open file's, and opens one for reading.
